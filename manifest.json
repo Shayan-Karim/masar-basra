@@ -1,18 +1,18 @@
 {
-  "name": "مسار - Masar",
+  "id": "/masar-basra/customer",
+  "name": "مسار - توصيل البصرة",
   "short_name": "مسار",
-  "description": "تطبيق النقل الذكي في البصرة",
-  "lang": "ar-IQ",
+  "description": "اطلب مشوارك بسهولة وأمان في البصرة",
+  "lang": "ar",
   "dir": "rtl",
-  "id": "./index.html",
-  "start_url": "./index.html",
-  "scope": "./",
+  "start_url": "/masar-basra/index.html",
+  "scope": "/masar-basra/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#F8FAFC",
+  "background_color": "#0F172A",
   "theme_color": "#0F172A",
   "icons": [
-    { "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
-    { "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }
