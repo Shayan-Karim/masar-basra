@@ -1,0 +1,117 @@
+/* مسار — التصميم المشترك. خط Cairo يُحمّل بوسم link داخل كل صفحة HTML */
+:root {
+  --green: #00C875;
+  --ink: #0F172A;
+  --violet: #5B3DF5;
+  --gold: #FFB800;
+  --red: #E11D48;
+  --bg: #F8FAFC;
+  --card: #FFFFFF;
+  --line: #E2E8F0;
+  --muted: #55647A;
+  --radius: 14px;
+  --lift: 0 -8px 30px rgba(15, 23, 42, .14);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body { font-family: 'Cairo', system-ui, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.65; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--violet); outline-offset: 2px; }
+.hidden { display: none !important; }
+.muted { color: var(--muted); font-size: .875rem; }
+.ltr { direction: ltr; unicode-bidi: isolate; display: inline-block; }
+
+/* الشاشات والترويسة */
+.screen { max-width: 560px; margin: auto; min-height: 100%; padding: 20px 16px calc(24px + env(safe-area-inset-bottom)); }
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--ink); color: #fff; padding: calc(10px + env(safe-area-inset-top)) 16px 10px; }
+.brand { font-weight: 900; font-size: 1.35rem; }
+
+/* البطاقات والحقول */
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 12px; }
+.field { display: grid; gap: 4px; margin-bottom: 12px; font-weight: 600; }
+.input { width: 100%; min-height: 48px; padding: 10px 14px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--card); font-size: 1rem; }
+.input:focus { border-color: var(--green); }
+
+/* الأزرار */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 50px; padding: 10px 18px; border: 0; border-radius: 12px; background: var(--ink); color: #fff; font-weight: 700; text-decoration: none; }
+.btn:active { transform: scale(.98); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn-primary { background: var(--green); color: var(--ink); }
+.btn-danger { background: var(--red); }
+.btn-violet { background: var(--violet); }
+.btn-ghost { background: transparent; color: var(--ink); border: 1.5px solid var(--line); }
+.topbar .btn-ghost { color: #fff; min-height: 40px; }
+.btn-block { width: 100%; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.row > .grow { flex: 1; }
+
+/* التبويبات */
+.tabs { display: flex; gap: 4px; background: #E9EEF5; padding: 4px; border-radius: 12px; margin-bottom: 14px; overflow-x: auto; }
+.tab { flex: 1; white-space: nowrap; min-height: 42px; padding: 6px 12px; border: 0; border-radius: 9px; background: transparent; font-weight: 600; }
+.tab.active { background: var(--ink); color: #fff; }
+
+/* الخريطة واللوحة السفلية */
+.app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+.map { flex: 1; min-height: 240px; z-index: 0; direction: ltr; }
+.sheet { position: relative; z-index: 500; max-height: 58dvh; overflow-y: auto; background: var(--card); border-radius: 22px 22px 0 0; box-shadow: var(--lift); padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); margin-top: -18px; }
+
+/* خط المشوار: من نقطة الانطلاق إلى الوجهة */
+.route { position: relative; display: grid; gap: 10px; padding-inline-start: 28px; margin-bottom: 12px; }
+.route::before { content: ''; position: absolute; inset-inline-start: 8px; top: 24px; bottom: 24px; border-inline-start: 3px dotted var(--green); }
+.stop { position: relative; }
+.stop::before { content: ''; position: absolute; inset-inline-start: -26px; top: calc(50% - 7px); width: 14px; height: 14px; border-radius: 50%; background: var(--green); }
+.stop.dropoff::before { background: var(--ink); border-radius: 3px; }
+.results { list-style: none; border: 1px solid var(--line); border-radius: 10px; max-height: 180px; overflow-y: auto; }
+.results:empty { display: none; }
+.results li { padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+
+/* فئات السيارات */
+.tier { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; text-align: start; padding: 12px 14px; margin-bottom: 8px; background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); }
+.tier.selected { background: var(--ink); border-color: var(--ink); color: #fff; }
+.tier.selected .muted { color: #CBD5E1; }
+.price { font-weight: 900; white-space: nowrap; }
+
+/* المحفظة والولاء */
+.wallet { background: var(--violet); color: #fff; border-radius: var(--radius); padding: 18px; margin-bottom: 12px; }
+.wallet strong { display: block; font-size: 1.8rem; }
+.points { color: var(--gold); font-weight: 900; }
+
+/* الحالات والإحصائيات */
+.badge { display: inline-block; padding: 2px 10px; border-radius: 99px; background: #E9EEF5; font-size: .8rem; font-weight: 700; }
+.badge.ok { background: #D7F8EA; color: #05603A; }
+.badge.wait { background: #FFF1CC; color: #7A4E00; }
+.badge.bad { background: #FFE0E7; color: #9F1239; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.stats strong { display: block; font-size: 1.4rem; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+th, td { padding: 10px; text-align: start; border-bottom: 1px solid var(--line); }
+td .input { min-width: 90px; }
+
+/* زر الطوارئ بالضغط المطوّل */
+.sos { position: relative; overflow: hidden; width: 72px; height: 72px; flex: none; border: 0; border-radius: 50%; background: var(--red); color: #fff; font-weight: 900; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
+.sos::after { content: ''; position: absolute; inset: 0; background: rgba(15, 23, 42, .45); transform: scaleY(0); transform-origin: bottom; }
+.sos.holding::after { transform: scaleY(1); transition: transform 2s linear; }
+
+/* التقييم */
+.stars { display: flex; justify-content: center; gap: 4px; }
+.star { border: 0; background: none; font-size: 2.2rem; color: #CBD5E1; }
+.star.active { color: var(--gold); }
+
+/* النافذة المنبثقة والتنبيهات */
+.overlay { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 16px; background: rgba(15, 23, 42, .6); }
+.overlay > .card { width: 100%; max-width: 420px; max-height: 90dvh; overflow-y: auto; }
+#toasts { position: fixed; z-index: 2000; top: calc(12px + env(safe-area-inset-top)); inset-inline: 12px; display: grid; gap: 8px; pointer-events: none; }
+.toast { max-width: 480px; width: 100%; margin: auto; padding: 12px 16px; border-radius: 12px; background: var(--ink); color: #fff; font-weight: 600; }
+.toast-success { background: #05603A; }
+.toast-error { background: var(--red); }
+
+@media (min-width: 900px) {
+  .app.split { flex-direction: row; }
+  .app.split .sheet { width: 420px; max-height: none; margin: 0; border-radius: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn:active { transform: none; }
+}
