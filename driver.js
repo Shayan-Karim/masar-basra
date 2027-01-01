@@ -1,0 +1,393 @@
+(function () {
+  'use strict';
+  const M = window.MASAR;
+  const { db, APP, toast, formatIQD, escapeHtml } = M;
+  const $ = (id) => document.getElementById(id);
+  const ACTIVE = ['accepted', 'arrived', 'in_progress'];
+  const STAGES = {
+    accepted: { title: 'روح على الزبون', next: 'arrived', button: 'وصلت' },
+    arrived: { title: 'بانتظار الزبون', next: 'in_progress', button: 'ابدأ الرحلة' },
+    in_progress: { title: 'الرحلة جارية', next: 'completed', button: 'أنهِ الرحلة' }
+  };
+
+  let authMode = 'login', user, profile, driver, ride = null;
+  let map, meMarker, targetMarker, position = null, watchId = null, wakeLock = null, audio = null;
+  let openRides = [], seen = new Set(), rejected = new Set();
+  let sending = false, loading = false, channel, reloadTimer;
+
+  if (!db) {
+    toast('أضف رابط ومفتاح Supabase في ملف config.js', 'error');
+    $('authBtn').disabled = true;
+    return;
+  }
+
+  function setTabs(attr, value) {
+    document.querySelectorAll('[data-' + attr + ']').forEach((b) =>
+      b.classList.toggle('active', b.dataset[attr] === value));
+  }
+
+  function show(screen) {
+    ['auth', 'car', 'app'].forEach((s) => $(s + 'Screen').classList.toggle('hidden', s !== screen));
+  }
+
+  /* ---------- الدخول والتسجيل ---------- */
+  document.querySelectorAll('[data-auth]').forEach((b) => b.onclick = () => {
+    authMode = b.dataset.auth;
+    setTabs('auth', authMode);
+    $('nameField').classList.toggle('hidden', authMode === 'login');
+    $('authBtn').textContent = authMode === 'login' ? 'دخول' : 'أنشئ الحساب';
+  });
+
+  $('authForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const email = M.phoneToEmail($('phone').value);
+    const phone = M.normalizePhone($('phone').value);
+    const password = $('password').value;
+    const name = $('fullName').value.trim();
+    if (!email) return toast('اكتب رقم عراقي صحيح يبدأ بـ 07', 'error');
+    if (authMode === 'signup' && name.length < 2) return toast('اكتب اسمك من فضلك', 'error');
+    $('authBtn').disabled = true;
+    const { data, error } = authMode === 'login'
+      ? await db.auth.signInWithPassword({ email, password })
+      : await db.auth.signUp({ email, password, options: { data: { full_name: name, phone, role: 'driver' } } });
+    $('authBtn').disabled = false;
+    if (error) return toast(authMode === 'login' ? 'تعذر الدخول، تأكد من الرقم وكلمة المرور' : 'تعذر التسجيل: ' + error.message, 'error');
+    if (!data.session) return toast('أوقف خيار Confirm Email من إعدادات Supabase', 'error');
+    await start(data.session.user);
+  };
+
+  async function start(sessionUser) {
+    user = sessionUser;
+    let { data, error } = await db.from('profiles').select('*').eq('id', user.id).maybeSingle();
+    if (!error && !data) {
+      const meta = user.user_metadata || {};
+      ({ data, error } = await db.from('profiles')
+        .insert({ id: user.id, full_name: meta.full_name, phone: meta.phone, role: 'driver' })
+        .select().single());
+    }
+    if (error) return toast('تعذر تحميل الحساب: ' + error.message, 'error');
+    profile = data;
+    if (profile.is_active === false || profile.role !== 'driver') {
+      await db.auth.signOut();
+      return toast(profile.is_active === false ? 'حسابك موقوف، راجع الإدارة' : 'هذا الحساب ليس حساب كابتن', 'error');
+    }
+    const res = await db.from('drivers').select('*').eq('user_id', user.id).maybeSingle();
+    if (res.error) return toast('تعذر تحميل بيانات السيارة: ' + res.error.message, 'error');
+    driver = res.data;
+    if (driver) return openApp();
+    show('car');
+    const tiers = await db.from('pricing_rules').select('tier_code,title_ar').eq('city', APP.city).eq('is_active', true);
+    if (tiers.error) return toast('تعذر تحميل الفئات', 'error');
+    $('carTier').innerHTML = tiers.data.map((t) => `<option value="${escapeHtml(t.tier_code)}">${escapeHtml(t.title_ar)}</option>`).join('');
+  }
+
+  $('carForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const row = {
+      user_id: user.id,
+      vehicle_model: $('carModel').value.trim(),
+      vehicle_color: $('carColor').value.trim(),
+      plate_number: M.toEnglishDigits($('carPlate').value.trim()),
+      vehicle_tier: $('carTier').value,
+      is_verified: false,
+      is_online: false
+    };
+    if (!row.vehicle_model || !row.vehicle_color || !row.plate_number || !row.vehicle_tier) return toast('أكمل كل الحقول', 'error');
+    $('carBtn').disabled = true;
+    const { data, error } = await db.from('drivers').insert(row).select().single();
+    $('carBtn').disabled = false;
+    if (error) return toast('ما انحفظت البيانات: ' + error.message, 'error');
+    driver = data;
+    await openApp();
+  };
+
+  async function openApp() {
+    show('app');
+    map = L.map('map').setView(APP.center, APP.zoom);
+    L.tileLayer(APP.tileUrl, { attribution: APP.tileAttribution, maxZoom: 19 }).addTo(map);
+    setTimeout(() => map.invalidateSize(), 100);
+    renderDriver();
+    channel = db.channel('driver-' + user.id)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'rides' }, scheduleReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers', filter: 'user_id=eq.' + user.id }, scheduleReload)
+      .subscribe();
+    setInterval(reload, 10000); // احتياط إذا انقطع Realtime
+    setInterval(sendLocation, APP.locationIntervalMs);
+    await reload();
+    if (driver.is_online) startGps();
+  }
+
+  function scheduleReload() {
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(reload, 500);
+  }
+
+  /* ---------- الحالة والموقع ---------- */
+  function renderDriver() {
+    const verified = driver.is_verified === true;
+    $('verifyBadge').textContent = verified ? 'موثّق' : 'بانتظار موافقة الإدارة';
+    $('verifyBadge').className = 'badge ' + (verified ? 'ok' : 'wait');
+    $('onlineBtn').disabled = !verified;
+    $('onlineBtn').textContent = driver.is_online ? 'متصل، اضغط للتوقف' : 'ابدأ استقبال الطلبات';
+    $('onlineBtn').className = 'btn btn-block ' + (driver.is_online ? 'btn-danger' : 'btn-primary');
+    $('onlineHint').textContent = driver.is_online ? 'خلّي التطبيق مفتوح والشاشة شغّالة حتى يوصل موقعك.' : '';
+  }
+
+  function beep() {
+    if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
+    if (!audio) return;
+    [0, 0.3, 0.6].forEach((delay) => {
+      const osc = audio.createOscillator();
+      const gain = audio.createGain();
+      osc.frequency.value = 880;
+      gain.gain.value = 0.3;
+      osc.connect(gain).connect(audio.destination);
+      osc.start(audio.currentTime + delay);
+      osc.stop(audio.currentTime + delay + 0.2);
+    });
+  }
+
+  // المتصفح لا يسمح بالصوت إلا بعد لمسة من المستخدم
+  document.addEventListener('pointerdown', () => {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!audio && Ctx) audio = new Ctx();
+    if (audio && audio.state === 'suspended') audio.resume();
+  });
+
+  async function keepAwake() {
+    try {
+      if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+    } catch (err) {
+      toast('خلّي الشاشة مفتوحة يدوياً');
+    }
+  }
+
+  function startGps() {
+    if (watchId !== null) return;
+    if (!navigator.geolocation) return toast('جهازك لا يدعم تحديد الموقع', 'error');
+    watchId = navigator.geolocation.watchPosition((p) => {
+      const first = !position;
+      position = { lat: p.coords.latitude, lng: p.coords.longitude };
+      const at = [position.lat, position.lng];
+      if (meMarker) meMarker.setLatLng(at);
+      else meMarker = L.circleMarker(at, { radius: 11, color: '#0F172A', weight: 4, fillColor: '#FFB800', fillOpacity: 1 }).addTo(map);
+      if (first) {
+        map.setView(at, 15);
+        sendLocation();
+      }
+    }, () => {
+      position = null;
+      toast('ما نگدر نحصل موقعك، فعّل GPS واسمح للمتصفح', 'error');
+    }, { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
+    keepAwake();
+  }
+
+  function stopGps() {
+    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+    position = null;
+    if (wakeLock) wakeLock.release().catch(() => {});
+    wakeLock = null;
+  }
+
+  async function sendLocation() {
+    if (!position || sending || !(driver.is_online || ride)) return;
+    sending = true;
+    const { lat, lng } = position;
+    const jobs = [db.from('drivers').update({ current_lat: lat, current_lng: lng, updated_at: new Date().toISOString() }).eq('user_id', user.id)];
+    if (ride) jobs.push(db.from('rides').update({ driver_lat: lat, driver_lng: lng }).eq('id', ride.id).in('status', ACTIVE));
+    const results = await Promise.all(jobs);
+    if (results.some((r) => r.error)) toast('ما انرسل موقعك، تأكد من الإنترنت', 'error');
+    sending = false;
+  }
+
+  async function setOnline(value) {
+    const { data, error } = await db.from('drivers')
+      .update({ is_online: value, updated_at: new Date().toISOString() })
+      .eq('user_id', user.id).select().single();
+    if (error) {
+      toast('ما تغيّرت الحالة: ' + error.message, 'error');
+      return false;
+    }
+    driver = data;
+    renderDriver();
+    return true;
+  }
+
+  $('onlineBtn').onclick = async () => {
+    $('onlineBtn').disabled = true;
+    const ok = await setOnline(!driver.is_online);
+    if (!ok) return renderDriver();
+    if (driver.is_online) startGps();
+    else if (!ride) stopGps();
+    await reload();
+  };
+
+  /* ---------- الطلبات والرحلة النشطة ---------- */
+  async function reload() {
+    if (loading) return;
+    loading = true;
+    try {
+      const own = await db.from('drivers').select('*').eq('user_id', user.id).single();
+      if (!own.error) {
+        driver = own.data;
+        renderDriver();
+      }
+      const current = await db.from('rides').select('*').eq('driver_id', user.id)
+        .in('status', ACTIVE).order('created_at', { ascending: false }).limit(1).maybeSingle();
+      if (current.error) return;
+      await setRide(current.data);
+      openRides = [];
+      if (!ride && driver.is_online && driver.is_verified) {
+        const res = await db.from('rides').select('*').eq('status', 'requested').is('driver_id', null)
+          .eq('city', APP.city).eq('tier_code', driver.vehicle_tier).order('created_at', { ascending: false }).limit(10);
+        if (res.error) toast('تعذر تحميل الطلبات: ' + res.error.message, 'error');
+        else openRides = res.data.filter((r) => !rejected.has(r.id));
+      }
+      if (openRides.some((r) => !seen.has(r.id))) beep();
+      openRides.forEach((r) => seen.add(r.id));
+      renderRequests();
+    } finally {
+      loading = false;
+    }
+  }
+
+  function renderRequests() {
+    const box = $('requests');
+    box.innerHTML = '';
+    openRides.forEach((r) => {
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = `<strong>من: ${escapeHtml(r.pickup_address)}</strong><p>إلى: ${escapeHtml(r.dropoff_address)}</p><p class="muted">${Number(r.distance_km)} كم، ${Number(r.duration_min)} دقيقة، ${r.payment_method === 'wallet' ? 'محفظة' : 'نقدي'}</p><p class="price">${formatIQD(r.estimated_fare_iqd)}</p><div class="row"><button type="button" class="btn btn-primary grow">اقبل</button><button type="button" class="btn btn-ghost">ارفض</button></div>`;
+      const [accept, reject] = card.querySelectorAll('button');
+      accept.onclick = () => acceptRide(r.id, accept);
+      reject.onclick = () => {
+        rejected.add(r.id);
+        openRides = openRides.filter((x) => x.id !== r.id);
+        renderRequests();
+      };
+      box.appendChild(card);
+    });
+    if (!openRides.length && !ride) box.textContent = driver.is_online ? 'ماكو طلبات هسه، ننتظر...' : 'أنت غير متصل.';
+  }
+
+  async function acceptRide(id, button) {
+    button.disabled = true;
+    const { error } = await db.rpc('accept_ride', { p_ride_id: id });
+    // نتأكد من قاعدة البيانات أن الرحلة صارت إلنا
+    const check = await db.from('rides').select('*').eq('id', id).eq('driver_id', user.id).maybeSingle();
+    if (error || !check.data || !ACTIVE.includes(check.data.status)) {
+      toast('ما نگدر نقبلها، يمكن أخذها كابتن ثاني أو انلغت', 'error');
+    } else {
+      startGps();
+      await setRide(check.data);
+      sendLocation();
+    }
+    await reload();
+  }
+
+  async function setRide(row) {
+    const previous = ride;
+    ride = row;
+    if (!row) {
+      if (previous) {
+        const last = await db.from('rides').select('status').eq('id', previous.id).maybeSingle();
+        if (last.data && last.data.status === 'cancelled') toast('الزبون ألغى الرحلة', 'error');
+        if (!driver.is_online) stopGps();
+      }
+      $('activeRide').classList.add('hidden');
+      if (targetMarker) targetMarker.remove();
+      targetMarker = null;
+      return;
+    }
+    startGps();
+    const stage = STAGES[row.status];
+    const toDropoff = row.status === 'in_progress';
+    const target = toDropoff ? [row.dropoff_lat, row.dropoff_lng] : [row.pickup_lat, row.pickup_lng];
+    $('activeRide').classList.remove('hidden');
+    $('rideStatus').textContent = stage.title;
+    $('rideRoute').textContent = `من ${row.pickup_address} إلى ${row.dropoff_address}`;
+    $('rideFare').textContent = `${formatIQD(row.estimated_fare_iqd)}، ${row.payment_method === 'wallet' ? 'محفظة (الخصم غير مفعّل بعد، راجع الإدارة)' : 'نقدي'}`;
+    $('stageBtn').textContent = stage.button;
+    $('navLink').textContent = toDropoff ? 'ملاحة للوجهة' : 'ملاحة للزبون';
+    $('navLink').href = `https://www.google.com/maps/dir/?api=1&destination=${target[0]},${target[1]}&travelmode=driving`;
+    if (targetMarker) targetMarker.setLatLng(target);
+    else targetMarker = L.circleMarker(target, { radius: 10, color: '#fff', weight: 3, fillColor: '#00C875', fillOpacity: 1 }).addTo(map);
+    if (!previous || previous.id !== row.id) {
+      map.setView(target, 15);
+      $('customerName').textContent = '';
+      $('contactRow').classList.add('hidden');
+      const { data } = await db.from('profiles').select('full_name,phone').eq('id', row.customer_id).maybeSingle();
+      if (!data) return;
+      $('customerName').textContent = 'الزبون: ' + data.full_name;
+      const phone = M.normalizePhone(data.phone);
+      if (!phone) return;
+      $('callLink').href = 'tel:' + phone;
+      $('waLink').href = 'https://wa.me/' + phone.slice(1);
+      $('contactRow').classList.remove('hidden');
+    }
+  }
+
+  $('stageBtn').onclick = async () => {
+    if (!ride) return;
+    const { next } = STAGES[ride.status];
+    if (next === 'completed' && !confirm('متأكد وصلتوا وتريد تنهي الرحلة؟')) return;
+    $('stageBtn').disabled = true;
+    const change = { status: next };
+    if (next === 'completed') change.final_fare_iqd = ride.estimated_fare_iqd;
+    const { data, error } = await db.from('rides').update(change)
+      .eq('id', ride.id).eq('driver_id', user.id).eq('status', ride.status).select();
+    if (error || !data.length) toast('ما تحدثت الرحلة، تأكد من حالتها', 'error');
+    else if (next === 'completed') {
+      toast('عاشت إيدك، اكتملت الرحلة', 'success');
+      ride = null;
+      if (!driver.is_online) stopGps();
+    }
+    $('stageBtn').disabled = false;
+    await reload();
+  };
+
+  /* ---------- الأرباح والسجل ---------- */
+  async function loadEarnings() {
+    const all = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await db.from('rides').select('*').eq('driver_id', user.id)
+        .order('created_at', { ascending: false }).range(from, from + 999);
+      if (error) return toast('تعذر تحميل السجل', 'error');
+      all.push(...data);
+      if (data.length < 1000) break;
+    }
+    const done = all.filter((r) => r.status === 'completed');
+    const sum = (rows) => rows.reduce((t, r) => t + Number(r.final_fare_iqd ?? r.estimated_fare_iqd ?? 0), 0);
+    const today = new Date().toDateString();
+    $('todayTotal').textContent = formatIQD(sum(done.filter((r) => new Date(r.created_at).toDateString() === today)));
+    $('allTotal').textContent = formatIQD(sum(done));
+    $('history').innerHTML = all.slice(0, 30).map((r) =>
+      `<div class="card"><strong>${escapeHtml(r.dropoff_address)}</strong><p class="muted">${new Date(r.created_at).toLocaleString('ar-IQ')}</p><p>${formatIQD(r.final_fare_iqd ?? r.estimated_fare_iqd)} <span class="badge">${r.status === 'completed' ? 'مكتملة' : r.status === 'cancelled' ? 'ملغاة' : 'جارية'}</span></p></div>`
+    ).join('') || 'بعد ما عندك رحلات.';
+  }
+
+  document.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => {
+    setTabs('view', b.dataset.view);
+    $('workView').classList.toggle('hidden', b.dataset.view !== 'work');
+    $('earnView').classList.toggle('hidden', b.dataset.view !== 'earn');
+    if (b.dataset.view === 'earn') loadEarnings();
+  });
+
+  $('logoutBtn').onclick = async () => {
+    if (ride) return toast('أنهِ الرحلة قبل تسجيل الخروج', 'error');
+    if (driver.is_online && !(await setOnline(false))) return;
+    stopGps();
+    if (channel) db.removeChannel(channel);
+    await db.auth.signOut();
+    location.reload();
+  };
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !driver) return;
+    if (watchId !== null) keepAwake();
+    if (map) reload();
+  });
+
+  db.auth.getSession().then(({ data }) => { if (data.session) start(data.session.user); });
+})();
