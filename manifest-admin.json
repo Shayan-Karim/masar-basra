@@ -1,0 +1,18 @@
+{
+  "id": "/masar-basra/admin",
+  "name": "إدارة مسار",
+  "short_name": "إدارة مسار",
+  "description": "لوحة تحكم إدارة مسار",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/masar-basra/admin.html",
+  "scope": "/masar-basra/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0F172A",
+  "theme_color": "#0F172A",
+  "icons": [
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
