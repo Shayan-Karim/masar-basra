@@ -399,3 +399,14 @@ td .input { min-width: 90px; }
   .set-page { animation: none; }
   .switch, .switch::after { transition: none; }
 }
+
+/* ---------- الانتظار، التوقف بعد الرحلة، ومشكلة الرحلة ---------- */
+.wait-box { margin-top: 12px; padding: 8px 12px; border-radius: 10px; background: #FFF1CC; color: #7A4E00; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+.stop-after { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding: 8px 12px; border-radius: 10px; background: #F6F8FA; font-size: .84rem; cursor: pointer; }
+.problem-link { display: block; margin: 6px auto 0; min-height: 40px; padding: 4px 12px; border: 0; background: none; color: var(--muted); font-size: .85rem; text-decoration: underline; }
+#problemModal { z-index: 1250; }
+#problemModal .btn:disabled { opacity: .4; }
+.night-driving-mode #problemModal .card { background: #1E293B; border-color: #334155; color: #F1F5F9; }
+.night-driving-mode #problemModal .btn-ghost { color: #F1F5F9; border-color: #475569; }
+.night-driving-mode .stop-after { background: #E2E8F0; }
+
