@@ -329,6 +329,17 @@
     }
   }
 
+  /* ---------- أيقونات بطاقة الطلب ---------- */
+  const svg = (body, box = '0 0 24 24') =>
+    `<svg viewBox="${box}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  const ICONS = {
+    pin: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M12 2a8 8 0 0 0-8 8c0 5 8 12 8 12s8-7 8-12a8 8 0 0 0-8-8zm0 5a3 3 0 1 1 0 6 3 3 0 0 1 0-6z"/></svg>',
+    flag: '<svg viewBox="0 0 16 19" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M3 0h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-2.5L8 19l-2.5-3H3a3 3 0 0 1-3-3V3a3 3 0 0 1 3-3zm5 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>',
+    gauge: svg('<path d="M3 19v-6a9 9 0 0 1 18 0v6z"/><path d="M12 15l4-4M7 13h.01M12 8h.01M17 15h.01M7 15h.01"/>'),
+    timer: svg('<circle cx="12" cy="13" r="8"/><path d="M12 9v4M9 2h6M18 6l1.5-1.5"/>'),
+    cash: svg('<rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M2 9a4 4 0 0 0 4-4M18 5a4 4 0 0 0 4 4M22 15a4 4 0 0 0-4 4M6 19a4 4 0 0 0-4-4"/>')
+  };
+
   function renderRequests() {
     const box = $('requests');
     box.innerHTML = '';
@@ -339,10 +350,28 @@
     if (shownOrder && order !== shownOrder) orderChangedAt = Date.now();
     shownOrder = order;
     list.forEach((r) => {
-      const card = document.createElement('div');
-      card.className = 'card';
-      const badgeClass = from && from.live ? 'ok' : 'wait';
-      card.innerHTML = `<span class="badge ${badgeClass}">${escapeHtml(distanceLabel(from, distanceToPickup(from, r)))}</span><p><strong>من: ${escapeHtml(r.pickup_address)}</strong></p><p>إلى: ${escapeHtml(r.dropoff_address)}</p><p class="muted">مسافة الرحلة ${Number(r.distance_km)} كم، ${Number(r.duration_min)} دقيقة، ${r.payment_method === 'wallet' ? 'محفظة' : 'نقدي'}</p><p class="price">${formatIQD(r.estimated_fare_iqd)}</p><div class="row"><button type="button" class="btn btn-primary grow">اقبل</button><button type="button" class="btn btn-ghost">ارفض</button></div>`;
+      const card = document.createElement('article');
+      card.className = 'req';
+      card.innerHTML = `
+        <div class="req-head">
+          <span class="req-price">${formatIQD(r.estimated_fare_iqd)}</span>
+          <span class="req-pill">${ICONS.pin}<span>${escapeHtml(distanceLabel(from, distanceToPickup(from, r)))}</span></span>
+        </div>
+        <div class="req-body">
+          <ul class="req-stops">
+            <li class="req-from"><small>نقطة الانطلاق</small><strong>${escapeHtml(r.pickup_address)}</strong></li>
+            <li class="req-to">${ICONS.flag}<small>الوجهة</small><strong>${escapeHtml(r.dropoff_address)}</strong></li>
+          </ul>
+          <div class="req-chips">
+            <span class="req-chip">${ICONS.gauge}${Number(r.distance_km)} كم</span>
+            <span class="req-chip">${ICONS.timer}${Number(r.duration_min)} دقيقة</span>
+            <span class="req-chip">${ICONS.cash}${r.payment_method === 'wallet' ? 'محفظة' : 'نقدي'}</span>
+          </div>
+          <div class="req-actions">
+            <button type="button" class="btn btn-primary req-accept">اقبل</button>
+            <button type="button" class="btn req-reject">ارفض</button>
+          </div>
+        </div>`;
       const [accept, reject] = card.querySelectorAll('button');
       accept.disabled = reject.disabled = acceptingId !== null;
       // حماية من لمسة تقع على طلب ثاني لحظة تغيّر الترتيب
@@ -434,74 +463,4 @@
   $('stageBtn').onclick = async () => {
     if (!ride) return;
     const { next } = STAGES[ride.status];
-    if (next === 'completed' && !confirm('متأكد وصلتوا وتريد تنهي الرحلة؟')) return;
-    $('stageBtn').disabled = true;
-    const change = { status: next };
-    if (next === 'completed') change.final_fare_iqd = ride.estimated_fare_iqd;
-    const { data, error } = await db.from('rides').update(change)
-      .eq('id', ride.id).eq('driver_id', user.id).eq('status', ride.status).select();
-    if (error || !data.length) toast('ما تحدثت الرحلة، تأكد من حالتها', 'error');
-    else if (next === 'completed') {
-      toast('عاشت إيدك، اكتملت الرحلة', 'success');
-      ride = null;
-      if (!driver.is_online) stopGps();
-    }
-    $('stageBtn').disabled = false;
-    await reload();
-  };
-
-  /* ---------- الأرباح والسجل ---------- */
-  async function loadEarnings() {
-    const all = [];
-    for (let from = 0; ; from += 1000) {
-      const { data, error } = await db.from('rides').select('*').eq('driver_id', user.id)
-        .order('created_at', { ascending: false }).range(from, from + 999);
-      if (error) return toast('تعذر تحميل السجل', 'error');
-      all.push(...data);
-      if (data.length < 1000) break;
-    }
-    const done = all.filter((r) => r.status === 'completed');
-    const sum = (rows) => rows.reduce((t, r) => t + Number(r.final_fare_iqd ?? r.estimated_fare_iqd ?? 0), 0);
-    const today = new Date().toDateString();
-    $('todayTotal').textContent = formatIQD(sum(done.filter((r) => new Date(r.created_at).toDateString() === today)));
-    $('allTotal').textContent = formatIQD(sum(done));
-    $('history').innerHTML = all.slice(0, 30).map((r) =>
-      `<div class="card"><strong>${escapeHtml(r.dropoff_address)}</strong><p class="muted">${new Date(r.created_at).toLocaleString('ar-IQ')}</p><p>${formatIQD(r.final_fare_iqd ?? r.estimated_fare_iqd)} <span class="badge">${r.status === 'completed' ? 'مكتملة' : r.status === 'cancelled' ? 'ملغاة' : 'جارية'}</span></p></div>`
-    ).join('') || 'بعد ما عندك رحلات.';
-  }
-
-  document.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => {
-    setTabs('view', b.dataset.view);
-    $('workView').classList.toggle('hidden', b.dataset.view !== 'work');
-    $('earnView').classList.toggle('hidden', b.dataset.view !== 'earn');
-    if (b.dataset.view === 'earn') loadEarnings();
-  });
-
-  $('logoutBtn').onclick = async () => {
-    if (ride) return toast('أنهِ الرحلة قبل تسجيل الخروج', 'error');
-    if (driver.is_online && !(await setOnline(false))) return;
-    stopGps();
-    if (channel) db.removeChannel(channel);
-    await db.auth.signOut();
-    location.reload();
-  };
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden || !driver) return;
-    if (watchId !== null) keepAwake();
-    if (map) reload();
-  });
-
-  async function boot() {
-    try {
-      const { data, error } = await db.auth.getSession();
-      if (error) throw error;
-      if (data.session) await start(data.session.user);
-      else show('auth');
-    } catch (err) {
-      fail('تعذر فحص الجلسة، تأكد من الإنترنت');
-    }
-  }
-
-  boot();
-})();
+    if (next === 'completed' && !confirm('متأكد وصلتوا وتريد تنهي الرحلة؟
