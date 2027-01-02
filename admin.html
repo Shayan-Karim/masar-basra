@@ -10,8 +10,31 @@
   <link rel="icon" href="icon.svg">
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
   <link href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" rel="stylesheet">
-  <link href="styles.css" rel="stylesheet">
-  <style>#map { height: 65vh; border-radius: 14px; } .wide { max-width: 900px; }</style>
+  <link href="styles.css?v=13" rel="stylesheet">
+  <style>
+    #map { height: 65vh; border-radius: 14px; }
+    .wide { max-width: 960px; }
+    .filter-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .filter-btn { padding: 7px 14px; border: 1px solid var(--line, #CBD5E1); border-radius: 99px; background: var(--card, #fff); color: var(--ink, #0F172A); font: inherit; font-size: .88rem; font-weight: 700; cursor: pointer; }
+    .filter-btn.active { background: var(--ink, #0F172A); color: #fff; border-color: var(--ink, #0F172A); }
+    .drv-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .drv-actions .btn { flex: 1 1 140px; }
+    .kyc-modal-card { width: 100%; max-width: 780px; max-height: 92vh; overflow-y: auto; }
+    .kyc-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+    .kyc-modal-head h2 { margin: 0; font-size: 1.15rem; }
+    .kyc-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; padding: 12px; margin-bottom: 12px; border-radius: 12px; background: #F8FAFC; border: 1px solid #E2E8F0; }
+    .kyc-meta small { display: block; color: var(--muted, #64748B); font-size: .8rem; }
+    .kyc-meta strong { font-size: .98rem; }
+    .kyc-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 12px; }
+    .kyc-photo-box { border: 1px solid #E2E8F0; border-radius: 14px; padding: 10px; background: #fff; }
+    .kyc-photo-box h3 { margin: 0 0 8px; font-size: .95rem; }
+    .kyc-img-wrap { position: relative; aspect-ratio: 4 / 3; border-radius: 10px; overflow: hidden; background: #0F172A; display: grid; place-items: center; color: #94A3B8; text-align: center; }
+    .kyc-img-wrap img { width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; display: block; }
+    .kyc-hint { font-size: .85rem; color: #475569; background: #F1F5F9; padding: 10px 12px; border-radius: 10px; margin-bottom: 12px; }
+    .reason-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    .reason-chip { padding: 5px 10px; border: 1px solid #CBD5E1; border-radius: 99px; background: #fff; font: inherit; font-size: .8rem; cursor: pointer; }
+    .reason-chip:hover { background: #F1F5F9; }
+  </style>
 </head>
 <body>
 
@@ -32,7 +55,7 @@
   <div class="screen wide">
     <div class="tabs">
       <button type="button" class="tab active" data-view="stats">الإحصائيات</button>
-      <button type="button" class="tab" data-view="drivers">السائقين</button>
+      <button type="button" class="tab" data-view="drivers">السائقين <span class="badge wait hidden" id="kycCount"></span></button>
       <button type="button" class="tab" data-view="live">الخريطة</button>
       <button type="button" class="tab" data-view="pricing">الأسعار</button>
       <button type="button" class="tab" data-view="sos">الطوارئ <span class="badge bad hidden" id="sosCount"></span></button>
@@ -58,9 +81,61 @@
   </div>
 </main>
 
+<!-- نافذة مطابقة صورة الكابتن مع البطاقة الوطنية -->
+<div class="overlay hidden" id="kycReviewOverlay">
+  <div class="card kyc-modal-card" role="dialog" aria-modal="true" aria-labelledby="kycReviewTitle">
+    <div class="kyc-modal-head">
+      <h2 id="kycReviewTitle">مطابقة هوية الكابتن</h2>
+      <button type="button" class="btn btn-ghost" id="kycReviewClose" aria-label="إغلاق">×</button>
+    </div>
+
+    <div class="kyc-meta">
+      <div><small>اسم الكابتن</small><strong id="revName">-</strong></div>
+      <div><small>رقم الهاتف</small><strong class="ltr" id="revPhone">-</strong></div>
+      <div><small>رقم البطاقة الوطنية (12 رقماً)</small><strong class="ltr" id="revNid">-</strong></div>
+      <div><small>السيارة واللوحة</small><strong id="revCar">-</strong></div>
+    </div>
+
+    <div class="kyc-compare">
+      <div class="kyc-photo-box">
+        <h3>1. الصورة الشخصية المباشرة (سيلفي)</h3>
+        <div class="kyc-img-wrap">
+          <img id="revSelfieImg" class="hidden" alt="صورة الكابتن الشخصية">
+          <span id="revSelfieStatus">جاري تحميل الصورة...</span>
+        </div>
+      </div>
+      <div class="kyc-photo-box">
+        <h3>2. البطاقة الوطنية المباشرة</h3>
+        <div class="kyc-img-wrap">
+          <img id="revIdImg" class="hidden" alt="صورة البطاقة الوطنية">
+          <span id="revIdStatus">جاري تحميل الصورة...</span>
+        </div>
+      </div>
+    </div>
+
+    <p class="kyc-hint">اضغط على أي صورة لفتحها بالحجم الكامل. تأكّد من تطابق الوجه بين السيلفي والبطاقة الوطنية ومطابقة الرقم المكوّن من 12 رقماً قبل الموافقة.</p>
+
+    <label class="field">سبب الرفض (مطلوب عند الرفض فقط — سيظهر للكابتن وتُفتح له الكاميرا مجدداً)
+      <input class="input" id="revRejectReason" placeholder="مثال: صورة البطاقة الوطنية غير واضحة أو الوجه غير مطابق">
+    </label>
+    <div class="reason-chips" id="reasonChips">
+      <button type="button" class="reason-chip" data-reason="الوجه في السيلفي غير مطابق للبطاقة الوطنية">الوجه غير مطابق</button>
+      <button type="button" class="reason-chip" data-reason="صورة البطاقة الوطنية غير واضحة أو مظلمة">البطاقة غير واضحة</button>
+      <button type="button" class="reason-chip" data-reason="رقم البطاقة الوطنية المدخل لا يطابق الرقم على البطاقة">الرقم غير مطابق</button>
+      <button type="button" class="reason-chip" data-reason="الصورة الشخصية غير واضحة، أعد التصوير بإضاءة جيدة">السيلفي غير واضح</button>
+    </div>
+
+    <div class="drv-actions">
+      <button type="button" class="btn btn-primary" id="revApproveBtn">موافقة وتوثيق الكابتن ✓</button>
+      <button type="button" class="btn btn-danger" id="revRejectBtn">رفض وإعادة فتح الكاميرا</button>
+      <button type="button" class="btn btn-ghost" id="revCancelBtn">إغلاق</button>
+    </div>
+  </div>
+</div>
+
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js"></script>
-<script src="admin.js?v=2"></script>
+<script src="config.js?v=2"></script>
+<script src="admin.js?v=3"></script>
 </body>
 </html>
