@@ -275,4 +275,34 @@ td .input { min-width: 90px; }
 }
 .photo-edit svg { width: 15px; height: 15px; }
 
+/* ---------- التوثيق الإجباري بالكاميرا المباشرة (KYC) ---------- */
+.cap-avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
+.kyc-banner { padding: 14px; margin-bottom: 12px; border-radius: var(--radius); background: #FEF3C7; color: #78350F; border: 1px solid #F59E0B; }
+.kyc-banner.pending { background: #E0F2FE; color: #075985; border-color: #38BDF8; }
+.kyc-banner.rejected { background: #FEE2E2; color: #991B1B; border-color: #EF4444; }
+.kyc-banner.approved { background: #DCFCE7; color: #166534; border-color: #22C55E; }
+.kyc-banner strong { display: block; margin-bottom: 4px; }
+.kyc-banner p { margin: 0 0 10px; font-size: .88rem; }
+.kyc-banner p:last-child { margin-bottom: 0; }
+
+.kyc-step-card { padding: 14px; margin-bottom: 12px; }
+.kyc-step-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.kyc-step-head h3 { font-size: 1rem; margin: 0; }
+.kyc-preview-box { position: relative; width: 100%; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 14px; background: #0F172A; display: grid; place-items: center; margin-bottom: 10px; color: #94A3B8; text-align: center; padding: 12px; }
+.kyc-preview-box.selfie { aspect-ratio: 1 / 1; max-width: 240px; margin: 0 auto 10px; border-radius: 50%; border: 3px solid var(--green); }
+.kyc-preview-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.cam-modal { position: fixed; inset: 0; z-index: 1400; display: flex; flex-direction: column; background: #020617; color: #fff; }
+.cam-head { display: flex; align-items: center; justify-content: space-between; padding: calc(12px + env(safe-area-inset-top)) 16px 12px; background: rgba(15, 23, 42, .9); }
+.cam-head strong { font-size: 1rem; }
+.cam-stage { position: relative; flex: 1; overflow: hidden; display: grid; place-items: center; background: #000; }
+.cam-stage video { width: 100%; height: 100%; object-fit: cover; }
+.cam-stage video.mirror { transform: scaleX(-1); }
+.cam-guide { position: absolute; pointer-events: none; border: 3px dashed rgba(0, 200, 117, .95); box-shadow: 0 0 0 9999px rgba(2, 6, 23, .55); }
+.cam-guide.oval { width: 240px; height: 300px; border-radius: 50%; }
+.cam-guide.card-rect { width: 88%; max-width: 380px; aspect-ratio: 1.58 / 1; border-radius: 16px; }
+.cam-tip { position: absolute; bottom: 16px; left: 16px; right: 16px; text-align: center; font-size: .9rem; font-weight: 700; text-shadow: 0 1px 4px rgba(0,0,0,.9); }
+.cam-foot { display: flex; align-items: center; justify-content: center; gap: 16px; padding: 18px 16px calc(24px + env(safe-area-inset-bottom)); background: rgba(15, 23, 42, .95); }
+.cam-shutter { width: 72px; height: 72px; border-radius: 50%; border: 5px solid #fff; background: var(--green); cursor: pointer; }
+.cam-shutter:disabled { opacity: .5; }
 
