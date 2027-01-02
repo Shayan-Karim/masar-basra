@@ -255,7 +255,8 @@
   function setAvatarSrc(url) {
     [
       ['profSelfie', 'profSelfieFallback'],
-      ['topSelfie', 'topSelfieFallback']
+      ['topSelfie', 'topSelfieFallback'],
+      ['drawerSelfie', 'drawerSelfieFallback']
     ].forEach(([imgId, fbId]) => {
       const img = $(imgId);
       const fb = $(fbId);
@@ -513,10 +514,10 @@
 
   /* ---------- ملف الكابتن، تقرير الأرباح، والإعدادات ---------- */
   function openProfile() {
+    closeDrawer();
     closeSettings();
     closeReport();
     if ($('profileScreen')) $('profileScreen').classList.remove('hidden');
-    if ($('menuBtn')) $('menuBtn').setAttribute('aria-expanded', 'true');
     renderProfile();
     loadDriverPrivate();
     loadEarnings();
@@ -524,7 +525,6 @@
 
   function closeProfile() {
     if ($('profileScreen')) $('profileScreen').classList.add('hidden');
-    if ($('menuBtn')) $('menuBtn').setAttribute('aria-expanded', 'false');
     nidRevealed = false;
     renderNationalId();
   }
@@ -540,6 +540,7 @@
   }
 
   function openSettings() {
+    closeDrawer();
     closeReport();
     closeProfile();
     renderSettings();
@@ -551,10 +552,85 @@
     if ($('settingsOverlay')) $('settingsOverlay').classList.add('hidden');
   }
 
-  on('menuBtn', 'click', openProfile);
+  /* ---------- الدرج الجانبي: العمليات والمالية ---------- */
+  function openDrawer() {
+    closeProfile();
+    closeSettings();
+    closeReport();
+    $('sideDrawer').classList.add('open');
+    $('sideDrawer').setAttribute('aria-hidden', 'false');
+    $('menuBtn').setAttribute('aria-expanded', 'true');
+    renderDrawer();
+    loadEarnings();
+    loadDriverPrivate();
+    refreshWallet();
+  }
+
+  function closeDrawer() {
+    if (!$('sideDrawer')) return;
+    $('sideDrawer').classList.remove('open');
+    $('sideDrawer').setAttribute('aria-hidden', 'true');
+    if ($('menuBtn')) $('menuBtn').setAttribute('aria-expanded', 'false');
+  }
+
+  function renderDrawer() {
+    const balance = formatIQD(Number(profile?.wallet_balance_iqd ?? 0));
+    if ($('drawerWalletBalance')) $('drawerWalletBalance').textContent = balance;
+    if ($('walletModalBalance')) $('walletModalBalance').textContent = balance;
+    if ($('drawerName')) $('drawerName').textContent = profile?.full_name || 'كابتن';
+    if (!driver) return;
+    const verified = isFullyVerified();
+    const online = driver.is_online === true && verified;
+    if ($('drawerStatus')) {
+      $('drawerStatus').textContent = online ? 'متصل' : 'غير متصل';
+      $('drawerStatus').classList.toggle('ok', online);
+    }
+    if ($('drawerKycBadge')) {
+      const st = kycStatus();
+      const label = verified ? 'موثّق'
+        : st === 'rejected' ? 'مرفوض'
+        : st === 'pending' || st === 'approved' ? 'قيد المطابقة' : 'مطلوب';
+      $('drawerKycBadge').textContent = label;
+      $('drawerKycBadge').className = 'badge ' + (verified ? 'ok' : st === 'rejected' ? 'bad' : 'wait');
+    }
+  }
+
+  async function refreshWallet() {
+    const { data, error } = await db.from('profiles').select('wallet_balance_iqd').eq('id', user.id).maybeSingle();
+    if (error || !data || !profile) return;
+    profile.wallet_balance_iqd = data.wallet_balance_iqd;
+    renderDrawer();
+  }
+
+  on('menuBtn', 'click', openDrawer);
+  on('drawerBackdrop', 'click', closeDrawer);
+  on('drawerClose', 'click', closeDrawer);
+  on('drawerReportBtn', 'click', () => { closeDrawer(); openReport(); });
+  on('drawerWalletBtn', 'click', () => {
+    closeDrawer();
+    renderDrawer();
+    $('walletModal').classList.remove('hidden');
+  });
+  on('walletClose', 'click', () => $('walletModal').classList.add('hidden'));
+  on('drawerHistoryBtn', 'click', () => {
+    closeDrawer();
+    if (ride) {
+      toast('عندك رحلة جارية، هذا تقرير أرباحك');
+      return openReport();
+    }
+    switchView('earn');
+    $('history').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  on('drawerKycBtn', 'click', () => {
+    closeDrawer();
+    const st = kycStatus();
+    if (st === 'pending' || st === 'approved') openProfile();
+    else openKycScreen();
+  });
+  on('drawerSupportBtn', 'click', () => { closeDrawer(); openSupport(); });
+
   on('avatarBtn', 'click', openProfile);
   on('profileClose', 'click', closeProfile);
-  on('earnCard', 'click', openReport);
   on('reportBack', 'click', closeReport);
   on('settingsBtn', 'click', openSettings);
   on('settingsClose', 'click', closeSettings);
@@ -564,9 +640,6 @@
     renderNationalId();
   });
 
-  on('walletBtn', 'click', () => {
-    toast('السحب والشحن الإلكتروني غير مفعّل بعد، راجع الإدارة.');
-  });
 
   /* ---------- فحص GPS ---------- */
   function showGps(cls, label) {
@@ -595,7 +668,6 @@
     }, failed, { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 });
   }
 
-  on('supportBtn', 'click', openSupport);
   on('supportRow', 'click', openSupport);
   on('gpsRow', 'click', () => checkGps(true));
   on('termsRow', 'click', () => $('termsModal').classList.remove('hidden'));
@@ -603,6 +675,8 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if ($('sideDrawer') && $('sideDrawer').classList.contains('open')) return closeDrawer();
+    if ($('walletModal') && !$('walletModal').classList.contains('hidden')) return $('walletModal').classList.add('hidden');
     if ($('camModal') && !$('camModal').classList.contains('hidden')) return stopCamera();
     if ($('problemModal') && !$('problemModal').classList.contains('hidden')) return $('problemModal').classList.add('hidden');
     if ($('termsModal') && !$('termsModal').classList.contains('hidden')) return $('termsModal').classList.add('hidden');
@@ -894,8 +968,7 @@
       $('docsStatus').classList.toggle('wait', !verified);
     }
 
-    const balance = Number(profile?.wallet_balance_iqd ?? 0);
-    if ($('walletBalance')) $('walletBalance').textContent = formatIQD(balance);
+    renderDrawer();
   }
 
   function renderDriver() {
@@ -1571,8 +1644,8 @@
 
       if ($('todayTotal')) $('todayTotal').textContent = formatIQD(todayStats.total);
       if ($('allTotal')) $('allTotal').textContent = formatIQD(allStats.total);
-      if ($('todayEarn')) $('todayEarn').textContent = formatIQD(todayStats.total);
-      if ($('todayHours')) $('todayHours').textContent = formatWorkTime(todayStats.minutes);
+      if ($('drawerTodayEarn')) $('drawerTodayEarn').textContent = formatIQD(todayStats.total);
+      if ($('drawerTodayHours')) $('drawerTodayHours').textContent = formatWorkTime(todayStats.minutes);
       if ($('profTrips')) $('profTrips').textContent = formatTrips(done.length);
 
       if ($('history')) {
@@ -1609,6 +1682,7 @@
     if (!confirm('متأكد تريد تسجيل الخروج؟')) return;
     if (driver && driver.is_online && !(await setOnline(false))) return;
     closeKycScreen();
+    closeDrawer();
     closeReport();
     closeProfile();
     closeSettings();
@@ -1619,7 +1693,6 @@
     location.reload();
   }
 
-  on('logoutBtn', 'click', doLogout);
   on('settingsLogout', 'click', doLogout);
 
   document.addEventListener('visibilitychange', () => {
