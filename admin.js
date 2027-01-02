@@ -4,8 +4,19 @@
   const { db, APP, toast, formatIQD, escapeHtml } = M;
   const $ = (id) => document.getElementById(id);
   const ACTIVE = ['requested', 'accepted', 'arrived', 'in_progress'];
+  const TIER_AR = {
+    economy: 'اقتصادي',
+    standard: 'عادي',
+    comfort: 'مميز',
+    family: 'عائلي',
+    vip: 'VIP',
+    women: 'نسائي'
+  };
+
   let view = 'stats', map, layer, timer;
-  let seenSos = null, adminId = null, testRules = [];
+  let seenSos = null, seenKyc = null, adminId = null, testRules = [];
+  let driverFilter = 'all';
+  let reviewTarget = null;
 
   if (!db) {
     toast('أضف رابط ومفتاح Supabase في ملف config.js', 'error');
@@ -38,10 +49,15 @@
     db.channel('admin-live')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rides' }, schedule)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers' }, schedule)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_private' }, () => {
+        checkPendingKyc();
+        schedule();
+      })
       .subscribe();
     setInterval(checkSos, 10000);
+    setInterval(checkPendingKyc, 15000);
     setInterval(() => { if (view === 'live' || view === 'stats') refresh(); }, 30000);
-    await checkSos();
+    await Promise.all([checkSos(), checkPendingKyc()]);
     await refresh();
   }
 
@@ -54,11 +70,13 @@
     return { stats: loadStats, drivers: loadDrivers, live: loadLive, pricing: loadPricing, sos: loadSos, test: loadTest }[view]();
   }
 
-  document.querySelectorAll('[data-view]').forEach((b) => b.onclick = async () => {
-    view = b.dataset.view;
-    document.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('active', x === b));
-    ['stats', 'drivers', 'live', 'pricing', 'sos', 'test'].forEach((v) => $(v + 'View').classList.toggle('hidden', v !== view));
-    await refresh();
+  document.querySelectorAll('[data-view]').forEach((b) => {
+    b.onclick = async () => {
+      view = b.dataset.view;
+      document.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('active', x === b));
+      ['stats', 'drivers', 'live', 'pricing', 'sos', 'test'].forEach((v) => $(v + 'View').classList.toggle('hidden', v !== view));
+      await refresh();
+    };
   });
 
   function fail(error) {
@@ -95,11 +113,15 @@
   /* ---------- الإحصائيات ---------- */
   async function loadStats() {
     try {
-      const rides = await fetchAll('rides', 'status,estimated_fare_iqd,final_fare_iqd,created_at');
+      const [rides, pendingKyc] = await Promise.all([
+        fetchAll('rides', 'status,estimated_fare_iqd,final_fare_iqd,created_at'),
+        db.from('driver_private').select('user_id', { count: 'exact', head: true }).eq('kyc_status', 'pending')
+      ]);
       const done = rides.filter((r) => r.status === 'completed');
       const today = new Date().toDateString();
       const sum = (rows) => rows.reduce((t, r) => t + Number(r.final_fare_iqd ?? r.estimated_fare_iqd ?? 0), 0);
       const cards = [
+        ['طلبات توثيق بانتظار المطابقة', pendingKyc.error ? '-' : (pendingKyc.count || 0)],
         ['كل الرحلات', rides.length],
         ['مكتملة', done.length],
         ['جارية أو مطلوبة', rides.filter((r) => ACTIVE.includes(r.status)).length],
@@ -113,35 +135,252 @@
     }
   }
 
+  /* ---------- تنبيه طلبات التوثيق المعلّقة ---------- */
+  async function checkPendingKyc() {
+    const { data, error } = await db.from('driver_private').select('user_id').eq('kyc_status', 'pending');
+    if (error) return;
+    $('kycCount').textContent = data.length;
+    $('kycCount').classList.toggle('hidden', !data.length);
+    const fresh = seenKyc ? data.some((x) => !seenKyc.has(x.user_id)) : false;
+    seenKyc = new Set(data.map((x) => x.user_id));
+    if (fresh) {
+      toast('وصل طلب توثيق كابتن جديد بانتظار المطابقة', 'success');
+      if (view === 'drivers') await loadDrivers();
+    }
+  }
+
+  /* ---------- نافذة مطابقة صورة الكابتن والبطاقة الوطنية ---------- */
+  function closeKycReview() {
+    reviewTarget = null;
+    $('kycReviewOverlay').classList.add('hidden');
+    $('revSelfieImg').src = '';
+    $('revIdImg').src = '';
+    $('revRejectReason').value = '';
+  }
+
+  $('kycReviewClose').onclick = closeKycReview;
+  $('revCancelBtn').onclick = closeKycReview;
+  $('kycReviewOverlay').onclick = (e) => {
+    if (e.target === $('kycReviewOverlay')) closeKycReview();
+  };
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('kycReviewOverlay').classList.contains('hidden')) closeKycReview();
+  });
+
+  document.querySelectorAll('[data-reason]').forEach((chip) => {
+    chip.onclick = () => { $('revRejectReason').value = chip.dataset.reason; };
+  });
+
+  async function loadSignedPhoto(path, imgEl, statusEl) {
+    imgEl.classList.add('hidden');
+    imgEl.onclick = null;
+    statusEl.classList.remove('hidden');
+    if (!path) {
+      statusEl.textContent = 'لم يتم رفع هذه الصورة';
+      return;
+    }
+    statusEl.textContent = 'جاري تحميل الصورة...';
+    const { data, error } = await db.storage.from('driver-selfies').createSignedUrl(path, 600);
+    if (error || !data || !data.signedUrl) {
+      statusEl.textContent = 'تعذر تحميل الصورة: ' + (error ? error.message : 'غير متوفرة');
+      return;
+    }
+    imgEl.onload = () => {
+      imgEl.classList.remove('hidden');
+      statusEl.classList.add('hidden');
+    };
+    imgEl.onerror = () => {
+      imgEl.classList.add('hidden');
+      statusEl.classList.remove('hidden');
+      statusEl.textContent = 'تعذر عرض الصورة';
+    };
+    imgEl.onclick = () => window.open(data.signedUrl, '_blank', 'noopener');
+    imgEl.src = data.signedUrl;
+  }
+
+  async function openKycReview(driver, person, priv) {
+    reviewTarget = { driver, person, priv };
+    const status = priv ? priv.kyc_status : 'unsubmitted';
+
+    $('revName').textContent = person ? person.full_name : 'غير معروف';
+    $('revPhone').textContent = person ? (M.normalizePhone(person.phone) || person.phone || '-') : '-';
+    $('revNid').textContent = (priv && priv.national_id) ? priv.national_id : 'غير مضاف';
+    $('revCar').textContent = `${driver.vehicle_model || '-'} • ${driver.vehicle_color || '-'} • ${driver.plate_number || '-'}`;
+    $('revRejectReason').value = (priv && priv.kyc_reject_reason) ? priv.kyc_reject_reason : '';
+
+    const hasDocs = Boolean(priv && priv.selfie_path && priv.id_card_path && priv.national_id);
+    $('revApproveBtn').disabled = !hasDocs;
+    $('revApproveBtn').textContent = status === 'approved' ? 'موثّق بالفعل ✓' : 'موافقة وتوثيق الكابتن ✓';
+    $('revRejectBtn').disabled = !priv;
+
+    $('kycReviewOverlay').classList.remove('hidden');
+
+    await Promise.all([
+      loadSignedPhoto(priv && priv.selfie_path, $('revSelfieImg'), $('revSelfieStatus')),
+      loadSignedPhoto(priv && priv.id_card_path, $('revIdImg'), $('revIdStatus'))
+    ]);
+  }
+
+  $('revApproveBtn').onclick = async () => {
+    if (!reviewTarget || !reviewTarget.priv) return;
+    if (!confirm('تأكدت من تطابق وجه الكابتن مع البطاقة الوطنية ورقم الهوية وتريد التوثيق؟')) return;
+    $('revApproveBtn').disabled = true;
+    $('revRejectBtn').disabled = true;
+    const { data, error } = await db.from('driver_private')
+      .update({ kyc_status: 'approved', kyc_reject_reason: null })
+      .eq('user_id', reviewTarget.driver.user_id)
+      .select();
+    if (error || !data || !data.length) {
+      toast('تعذر حفظ الموافقة: ' + (error ? error.message : 'راجع سياسات RLS للإدارة'), 'error');
+      $('revApproveBtn').disabled = false;
+      $('revRejectBtn').disabled = false;
+      return;
+    }
+    toast('تمت الموافقة وتوثيق الكابتن وقفل صوره بنجاح', 'success');
+    closeKycReview();
+    await Promise.all([checkPendingKyc(), loadDrivers()]);
+  };
+
+  $('revRejectBtn').onclick = async () => {
+    if (!reviewTarget || !reviewTarget.priv) return;
+    const reason = $('revRejectReason').value.trim();
+    if (reason.length < 4) {
+      $('revRejectReason').focus();
+      return toast('اكتب سبب الرفض أو اختر سبباً سريعاً لكي يعرف الكابتن ماذا يعيد', 'error');
+    }
+    if (!confirm('رفض التوثيق وإيقاف الكابتن مؤقتاً وإعادة فتح الكاميرا له؟')) return;
+    $('revApproveBtn').disabled = true;
+    $('revRejectBtn').disabled = true;
+    const { data, error } = await db.from('driver_private')
+      .update({ kyc_status: 'rejected', kyc_reject_reason: reason })
+      .eq('user_id', reviewTarget.driver.user_id)
+      .select();
+    if (error || !data || !data.length) {
+      toast('تعذر حفظ الرفض: ' + (error ? error.message : 'راجع سياسات RLS للإدارة'), 'error');
+      $('revApproveBtn').disabled = false;
+      $('revRejectBtn').disabled = false;
+      return;
+    }
+    toast('تم رفض التوثيق وإعادة فتح الكاميرا للكابتن', 'success');
+    closeKycReview();
+    await Promise.all([checkPendingKyc(), loadDrivers()]);
+  };
+
   /* ---------- السائقين ---------- */
+  function kycRank(st) {
+    return { pending: 0, rejected: 1, unsubmitted: 2, approved: 3 }[st] ?? 2;
+  }
+
+  function kycBadgeHtml(st) {
+    if (st === 'pending') return '<span class="badge wait">بانتظار المطابقة ⏳</span>';
+    if (st === 'approved') return '<span class="badge ok">الهوية موثّقة ✓</span>';
+    if (st === 'rejected') return '<span class="badge bad">توثيق مرفوض</span>';
+    return '<span class="badge bad">لم يرفع وثائق التوثيق</span>';
+  }
+
   async function loadDrivers() {
-    const { data, error } = await db.from('drivers').select('*').order('is_verified').order('updated_at', { ascending: false });
-    if (error) return fail(error);
+    const [drvRes, privRes] = await Promise.all([
+      db.from('drivers').select('*').order('updated_at', { ascending: false }),
+      db.from('driver_private').select('*')
+    ]);
+    if (drvRes.error) return fail(drvRes.error);
+    if (privRes.error) {
+      toast('تعذر قراءة جدول التوثيق driver_private: شغّل كود الـ SQL أولاً', 'error');
+    }
+
+    const data = drvRes.data || [];
+    const privById = Object.fromEntries((privRes.data || []).map((p) => [p.user_id, p]));
+
     let people;
     try {
       people = await profilesById(data.map((d) => d.user_id));
     } catch (err) {
       return fail(err);
     }
+
+    const counts = { all: data.length, pending: 0, approved: 0, incomplete: 0 };
+    const enriched = data.map((d) => {
+      const priv = privById[d.user_id] || null;
+      const st = priv ? (priv.kyc_status || 'unsubmitted') : 'unsubmitted';
+      if (st === 'pending') counts.pending++;
+      else if (st === 'approved' && d.is_verified) counts.approved++;
+      else counts.incomplete++;
+      return { d, priv, st, person: people[d.user_id] };
+    }).sort((a, b) => kycRank(a.st) - kycRank(b.st));
+
+    const filtered = enriched.filter((item) => {
+      if (driverFilter === 'pending') return item.st === 'pending';
+      if (driverFilter === 'approved') return item.st === 'approved' && item.d.is_verified;
+      if (driverFilter === 'incomplete') return item.st === 'unsubmitted' || item.st === 'rejected' || !item.d.is_verified;
+      return true;
+    });
+
     const box = $('driversView');
-    box.innerHTML = data.length ? '' : 'ماكو سائقين مسجلين.';
-    data.forEach((d) => {
+    box.innerHTML = `
+      <div class="filter-bar">
+        <button type="button" class="filter-btn ${driverFilter === 'all' ? 'active' : ''}" data-df="all">الكل (${counts.all})</button>
+        <button type="button" class="filter-btn ${driverFilter === 'pending' ? 'active' : ''}" data-df="pending">بانتظار المطابقة (${counts.pending})</button>
+        <button type="button" class="filter-btn ${driverFilter === 'approved' ? 'active' : ''}" data-df="approved">موثّقون (${counts.approved})</button>
+        <button type="button" class="filter-btn ${driverFilter === 'incomplete' ? 'active' : ''}" data-df="incomplete">غير مكتمل / موقوف (${counts.incomplete})</button>
+      </div>`;
+
+    box.querySelectorAll('[data-df]').forEach((btn) => {
+      btn.onclick = () => {
+        driverFilter = btn.dataset.df;
+        loadDrivers();
+      };
+    });
+
+    if (!filtered.length) {
+      const empty = document.createElement('p');
+      empty.className = 'muted';
+      empty.textContent = 'ماكو سائقين في هذا القسم.';
+      box.appendChild(empty);
+      return;
+    }
+
+    filtered.forEach(({ d, priv, st, person }) => {
       const card = document.createElement('div');
       card.className = 'card';
-      card.innerHTML = `<p><strong>${personHtml(people[d.user_id])}</strong></p>
-        <p class="muted">${escapeHtml(d.vehicle_model)}، ${escapeHtml(d.vehicle_color)}، لوحة ${escapeHtml(d.plate_number)}، فئة ${escapeHtml(d.vehicle_tier)}</p>
-        <p><span class="badge ${d.is_verified ? 'ok' : 'wait'}">${d.is_verified ? 'موثّق' : 'بانتظار التوثيق'}</span> ${d.is_online ? '<span class="badge ok">متصل</span>' : ''}</p>
-        <button type="button" class="btn ${d.is_verified ? 'btn-danger' : 'btn-primary'}">${d.is_verified ? 'إيقاف' : 'تفعيل'}</button>`;
-      const button = card.querySelector('button');
-      button.onclick = async () => {
-        if (!confirm(d.is_verified ? 'إيقاف هذا السائق؟' : 'تأكدت من المستمسكات وتريد تفعيله؟')) return;
-        button.disabled = true;
-        const change = d.is_verified ? { is_verified: false, is_online: false } : { is_verified: true };
-        const res = await db.from('drivers').update(change).eq('user_id', d.user_id).select();
-        if (res.error || !res.data.length) toast('ما انحفظ التغيير، راجع سياسة RLS للإدارة', 'error');
-        else toast('تم الحفظ', 'success');
-        await loadDrivers();
-      };
+      const tierName = TIER_AR[d.vehicle_tier] || d.vehicle_tier || '-';
+      const nidText = priv && priv.national_id ? `<span class="ltr">${escapeHtml(priv.national_id)}</span>` : 'غير مضافة';
+      const reasonLine = (st === 'rejected' && priv && priv.kyc_reject_reason)
+        ? `<p class="muted">سبب الرفض السابق: ${escapeHtml(priv.kyc_reject_reason)}</p>`
+        : '';
+
+      card.innerHTML = `
+        <p><strong>${personHtml(person)}</strong></p>
+        <p class="muted">${escapeHtml(d.vehicle_model)}، ${escapeHtml(d.vehicle_color)}، لوحة ${escapeHtml(d.plate_number)}، فئة ${escapeHtml(tierName)}</p>
+        <p class="muted">رقم البطاقة الوطنية: ${nidText}</p>
+        ${reasonLine}
+        <p>
+          ${kycBadgeHtml(st)}
+          <span class="badge ${d.is_verified ? 'ok' : 'wait'}">${d.is_verified ? 'الحساب مفعّل' : 'الحساب موقوف'}</span>
+          ${d.is_online ? '<span class="badge ok">متصل الآن</span>' : ''}
+        </p>
+        <div class="drv-actions">
+          ${priv ? `<button type="button" class="btn ${st === 'pending' ? 'btn-primary' : 'btn-ghost'}" data-act="review">${st === 'pending' ? 'مطابقة الصور والبطاقة' : 'عرض صور التوثيق'}</button>` : ''}
+          ${st === 'approved' ? `<button type="button" class="btn ${d.is_verified ? 'btn-danger' : 'btn-primary'}" data-act="toggle">${d.is_verified ? 'إيقاف مؤقت' : 'إعادة تفعيل'}</button>` : ''}
+        </div>`;
+
+      const reviewBtn = card.querySelector('[data-act="review"]');
+      if (reviewBtn) {
+        reviewBtn.onclick = () => openKycReview(d, person, priv);
+      }
+
+      const toggleBtn = card.querySelector('[data-act="toggle"]');
+      if (toggleBtn) {
+        toggleBtn.onclick = async () => {
+          if (!confirm(d.is_verified ? 'إيقاف هذا السائق مؤقتاً عن استقبال الطلبات؟' : 'إعادة تفعيل حساب هذا السائق؟')) return;
+          toggleBtn.disabled = true;
+          const change = d.is_verified ? { is_verified: false, is_online: false } : { is_verified: true };
+          const res = await db.from('drivers').update(change).eq('user_id', d.user_id).select();
+          if (res.error || !res.data.length) toast('ما انحفظ التغيير، راجع سياسة RLS للإدارة', 'error');
+          else toast('تم الحفظ', 'success');
+          await loadDrivers();
+        };
+      }
+
       box.appendChild(card);
     });
   }
@@ -234,7 +473,7 @@
       .order('is_resolved').order('created_at', { ascending: false }).limit(50);
     if (error) return fail(error);
     const ids = data.map((a) => a.ride_id).filter(Boolean);
-    const rides = await db.from('rides').select('*').in('id', ids);
+    const rides = ids.length ? await db.from('rides').select('*').in('id', ids) : { data: [], error: null };
     if (rides.error) return fail(rides.error);
     const byId = Object.fromEntries(rides.data.map((r) => [r.id, r]));
     let people;
@@ -269,7 +508,6 @@
 
   /* ---------- اختبار التطبيق: رحلات وهمية ---------- */
   const TEST_TAG = '[تجريبي]';
-  // إحداثيات تقريبية لمناطق البصرة
   const PLACES = [
     ['العشار', 30.5186, 47.8397], ['الجزائر', 30.5070, 47.8250],
     ['المعقل', 30.5560, 47.8030], ['القبلة', 30.4830, 47.7720],
@@ -299,13 +537,11 @@
     return copy;
   }
 
-  // إزاحة صغيرة (بحدود 200 متر) حتى لا تتطابق النقاط
   function near([name, lat, lng]) {
     const jitter = () => (Math.random() - 0.5) * 0.004;
     return { name, lat: +(lat + jitter()).toFixed(6), lng: +(lng + jitter()).toFixed(6) };
   }
 
-  // مسافة الطريق من OSRM، وإذا فشل: تقدير من الخط المستقيم
   async function estimateTrip(a, b) {
     try {
       const res = await fetch(`${APP.osrmUrl}/${a.lng},${a.lat};${b.lng},${b.lat}?overview=false`);
@@ -359,7 +595,6 @@
     testBusy(false);
   };
 
-  // الشرطان معاً: العلامة وأن صاحب الطلب هو المدير الحالي
   function testRides(query) {
     return query.eq('customer_id', adminId).like('pickup_address', TEST_TAG + '%');
   }
