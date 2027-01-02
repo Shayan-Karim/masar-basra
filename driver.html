@@ -16,7 +16,7 @@
   </style>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
   <link href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" rel="stylesheet">
-  <link href="styles.css?v=16" rel="stylesheet">
+  <link href="styles.css?v=17" rel="stylesheet">
 </head>
 <body>
 
@@ -64,7 +64,7 @@
 
 <main id="appScreen" class="app hidden">
   <header class="cap-bar">
-    <button type="button" class="cap-btn cap-menu" id="menuBtn" aria-label="القائمة" aria-controls="profileScreen" aria-expanded="false">
+    <button type="button" class="cap-btn cap-menu" id="menuBtn" aria-label="القائمة" aria-controls="sideDrawer" aria-expanded="false">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
     </button>
     <div class="cap-center">
@@ -203,23 +203,6 @@
       <span class="badge wait" id="docsStatus">بانتظار المراجعة</span>
     </div>
 
-    <button type="button" class="earn-card" id="earnCard">
-      <span class="earn-info">
-        <strong>الأرباح وساعات العمل</strong>
-        <span>اليوم: <span id="todayEarn">...</span> • <span id="todayHours">...</span></span>
-      </span>
-      <span class="earn-cta">اضغط لمزيد من التفاصيل</span>
-    </button>
-
-    <div class="card wallet-strip">
-      <span><small class="muted">رصيد المحفظة</small><strong id="walletBalance">0 د.ع</strong></span>
-      <button type="button" class="btn btn-ghost" id="walletBtn">سحب / شحن (غير مفعّل)</button>
-    </div>
-
-    <div class="page-actions">
-      <button type="button" class="btn btn-primary btn-block" id="supportBtn">الدعم الفني المباشر (واتساب)</button>
-      <button type="button" class="btn btn-danger btn-block" id="logoutBtn">تسجيل الخروج</button>
-    </div>
   </div>
 </div>
 
@@ -289,7 +272,7 @@
 <div class="page hidden" id="reportScreen" role="dialog" aria-modal="true" aria-label="تقرير الأرباح">
   <header class="page-head">
     <h2>الأرباح وساعات العمل</h2>
-    <button type="button" class="page-btn" id="reportBack" aria-label="رجوع إلى ملف الكابتن">→</button>
+    <button type="button" class="page-btn" id="reportBack" aria-label="إغلاق">→</button>
   </header>
   <div class="page-body">
     <div class="tabs period-tabs">
@@ -362,6 +345,41 @@
   </div>
 </div>
 
+<div class="drawer" id="sideDrawer" role="dialog" aria-modal="true" aria-label="القائمة الرئيسية" aria-hidden="true">
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <aside class="drawer-panel">
+    <div class="drawer-head">
+      <div class="drawer-avatar">
+        <img class="hidden" id="drawerSelfie" alt="صورة الكابتن">
+        <svg id="drawerSelfieFallback" width="52" height="52" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="20" fill="#BCC3CF"/><circle cx="20" cy="15" r="7" fill="#fff"/><path d="M7 35c2-8 7-11 13-11s11 3 13 11a20 20 0 0 1-26 0z" fill="#fff"/></svg>
+      </div>
+      <div class="drawer-who"><strong id="drawerName"></strong><span class="badge" id="drawerStatus">غير متصل</span></div>
+      <button type="button" class="drawer-close" id="drawerClose" aria-label="إغلاق">×</button>
+    </div>
+    <div class="drawer-money">
+      <div><small>أرباح اليوم</small><strong id="drawerTodayEarn">...</strong><span id="drawerTodayHours">...</span></div>
+      <div><small>رصيد المحفظة</small><strong id="drawerWalletBalance">...</strong></div>
+    </div>
+    <nav class="drawer-nav">
+      <button type="button" class="drawer-item" id="drawerReportBtn"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>الأرباح وساعات العمل</span><b aria-hidden="true">‹</b></button>
+      <button type="button" class="drawer-item" id="drawerWalletBtn"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h15a3 3 0 0 1 3 3v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12M17 14h.01"/></svg><span>المحفظة المالية</span><b aria-hidden="true">‹</b></button>
+      <button type="button" class="drawer-item" id="drawerHistoryBtn"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.700L3 8M3 3v5h5M12 7v5l3 2"/></svg><span>سجل الرحلات</span><b aria-hidden="true">‹</b></button>
+      <button type="button" class="drawer-item" id="drawerKycBtn"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.500 8-8 9-4.500-1-8-4-8-9V6zM8.500 12l2.500 2.500 4.500-5"/></svg><span>التوثيق والوثائق</span><span class="badge wait" id="drawerKycBadge">مطلوب</span><b aria-hidden="true">‹</b></button>
+      <button type="button" class="drawer-item" id="drawerSupportBtn"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21l1.600-4.700A9 9 0 1 1 8 19.500z"/></svg><span>الدعم الفني (واتساب)</span><b aria-hidden="true">‹</b></button>
+    </nav>
+    <p class="drawer-foot">مسار - الكابتن</p>
+  </aside>
+</div>
+
+<div class="overlay hidden" id="walletModal">
+  <div class="card terms" role="dialog" aria-modal="true" aria-labelledby="walletTitle">
+    <h2 id="walletTitle">المحفظة المالية</h2>
+    <div class="wallet">رصيدك الحالي<strong id="walletModalBalance">0 د.ع</strong></div>
+    <p class="muted">السحب والشحن الإلكتروني سيتفعّل قريباً عبر الإدارة.</p>
+    <button type="button" class="btn btn-block" id="walletClose">إغلاق</button>
+  </div>
+</div>
+
 <div class="overlay hidden" id="problemModal">
   <div class="card terms" role="dialog" aria-modal="true" aria-labelledby="problemTitle">
     <h2 id="problemTitle">مشكلة في الرحلة؟</h2>
@@ -401,6 +419,6 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js?v=2"></script>
-<script src="driver.js?v=18"></script>
+<script src="driver.js?v=19"></script>
 </body>
 </html>
