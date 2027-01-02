@@ -163,3 +163,43 @@ td .input { min-width: 90px; }
 .req-carousel > .req:only-child { flex-basis: 100%; }
 .req-number { margin-bottom: 8px; color: #718096; font-size: .78rem; font-weight: 700; }
 
+/* ---------- الشريط العلوي لتطبيق الكابتن ---------- */
+.cap-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; flex: none; padding: calc(10px + env(safe-area-inset-top)) 14px 16px; background: radial-gradient(ellipse at top, #222E45, var(--ink) 65%); color: #fff; border-bottom: 1px solid rgba(255, 255, 255, .18); border-radius: 0 0 18px 18px; position: relative; z-index: 600; }
+.cap-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 42px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .08); color: #fff; font-weight: 600; }
+.cap-btn svg { width: 20px; height: 20px; flex: none; }
+.cap-menu { justify-self: start; width: 42px; }
+.cap-settings { justify-self: end; padding: 0 12px; font-size: .9rem; white-space: nowrap; }
+.cap-center { position: relative; display: flex; justify-content: center; }
+.cap-avatar { position: relative; width: 48px; height: 48px; padding: 3px; border-radius: 50%; border: 2px solid #64748B; background: transparent; }
+.cap-avatar > svg { display: block; width: 100%; height: 100%; border-radius: 50%; }
+.cap-dot { position: absolute; left: -2px; bottom: 1px; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--ink); background: #94A3B8; }
+.cap-avatar.online { border-color: var(--green); box-shadow: 0 0 10px rgba(0, 200, 117, .35); }
+.cap-avatar.online .cap-dot { background: var(--green); box-shadow: 0 0 8px 2px rgba(0, 200, 117, .7); }
+.cap-verify { position: absolute; bottom: -9px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border-radius: 99px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(12, 36, 39, .95); color: var(--green); font-size: .64rem; font-weight: 700; line-height: 1.7; white-space: nowrap; pointer-events: none; }
+.cap-verify svg { width: 11px; height: 11px; flex: none; }
+.cap-verify.wait { background: rgba(48, 38, 12, .95); color: var(--gold); }
+
+/* الدرج الجانبي */
+.drawer { position: fixed; inset: 0; z-index: 1200; visibility: hidden; transition: visibility 0s .25s; }
+.drawer.open { visibility: visible; transition: none; }
+.drawer-backdrop { position: absolute; inset: 0; background: rgba(15, 23, 42, .5); opacity: 0; transition: opacity .25s; }
+.drawer-panel { position: absolute; top: 0; bottom: 0; right: 0; width: min(82vw, 320px); overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom)); background: var(--card); transform: translateX(100%); transition: transform .25s ease; }
+.drawer.open .drawer-backdrop { opacity: 1; }
+.drawer.open .drawer-panel { transform: none; }
+.drawer-head { display: flex; align-items: center; justify-content: space-between; }
+.drawer-close { width: 40px; height: 40px; border: 0; border-radius: 10px; background: #E9EEF5; font-size: 1.3rem; }
+.drawer-panel .card { margin: 0; }
+.drawer-panel dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: .9rem; }
+.drawer-panel dt { color: var(--muted); }
+.drawer-panel dd { font-weight: 700; overflow-wrap: anywhere; }
+.drawer-logout { margin-top: auto; }
+
+/* نافذة الإعدادات */
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; border-bottom: 1px solid var(--line); font-weight: 600; }
+.switch-row input { width: 22px; height: 22px; flex: none; accent-color: var(--green); }
+.settings-actions { display: grid; gap: 8px; margin-top: 14px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer, .drawer-backdrop, .drawer-panel { transition: none; }
+}
+
