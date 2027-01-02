@@ -28,3 +28,10 @@
 .night-driving-mode .tr-tags button { background: #1E293B; border-color: #334155; color: #E2E8F0; }
 .night-driving-mode .tr-tags button[aria-pressed="true"] { background: #062E24; border-color: #00C875; }
 .night-driving-mode .tr-label { color: #34D399; }
+#trRating { color: #D97706; font-weight: 700; font-size: .9rem; }
+.tr-top p.hidden { display: none; }
+.night-driving-mode #trRating { color: #FFB800; }
+.night-driving-mode .tr-quick { color: #E2E8F0; }
+.night-driving-mode .tr-quick.sent small { color: #34D399; }
+.night-driving-mode .tr-reply { background: #1E293B; color: #E2E8F0; }
+.night-driving-mode .tr-skip { color: #94A3B8; }
