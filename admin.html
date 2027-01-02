@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#0F172A">
   <meta name="robots" content="noindex">
   <title>مسار - الإدارة</title>
-  <link rel="icon" href="icon.svg">
   <link rel="manifest" href="manifest-admin.json">
+  <link rel="icon" href="icon.svg">
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
   <link href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" rel="stylesheet">
   <link href="styles.css" rel="stylesheet">
@@ -36,18 +36,31 @@
       <button type="button" class="tab" data-view="live">الخريطة</button>
       <button type="button" class="tab" data-view="pricing">الأسعار</button>
       <button type="button" class="tab" data-view="sos">الطوارئ <span class="badge bad hidden" id="sosCount"></span></button>
+      <button type="button" class="tab" data-view="test">اختبار</button>
     </div>
     <section id="statsView" class="stats"></section>
     <section id="driversView" class="hidden"></section>
     <section id="liveView" class="hidden"><div id="map" class="map"></div></section>
     <section id="pricingView" class="hidden"></section>
     <section id="sosView" class="hidden"></section>
+    <section id="testView" class="hidden">
+      <div class="card">
+        <h3>اختبار التطبيق: إنشاء رحلات وهمية</h3>
+        <p class="muted">تظهر هذه الطلبات لكل كابتن متصل من نفس الفئة، فاستخدمها قبل الإطلاق فقط.</p>
+        <label class="field">فئة السيارة<select class="input" id="testTier"></select></label>
+        <div class="row">
+          <button type="button" class="btn btn-primary grow" id="createTest">إنشاء 10 طلبات وهمية في البصرة</button>
+          <button type="button" class="btn btn-danger grow" id="deleteTest">حذف كل الطلبات الوهمية</button>
+        </div>
+        <p class="muted" id="testStatus" aria-live="polite"></p>
+      </div>
+    </section>
   </div>
 </main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
-<script src="admin.js"></script>
+<script src="admin.js?v=2"></script>
 </body>
 </html>
