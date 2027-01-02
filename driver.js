@@ -602,12 +602,19 @@
     renderDrawer();
   }
 
+  document.addEventListener('masar:wallet', (e) => {
+    if (!profile) return;
+    profile.wallet_balance_iqd = e.detail;
+    renderDrawer();
+  });
+
   on('menuBtn', 'click', openDrawer);
   on('drawerBackdrop', 'click', closeDrawer);
   on('drawerClose', 'click', closeDrawer);
   on('drawerReportBtn', 'click', () => { closeDrawer(); openReport(); });
   on('drawerWalletBtn', 'click', () => {
     closeDrawer();
+    if (window.openWallet) return window.openWallet();
     renderDrawer();
     $('walletModal').classList.remove('hidden');
   });
@@ -1362,7 +1369,9 @@
       const { error } = await db.rpc('accept_ride', { p_ride_id: id });
       const check = await db.from('rides').select('*').eq('id', id).eq('driver_id', user.id).maybeSingle();
       if (error || !check.data || !ACTIVE.includes(check.data.status)) {
-        toast('ما نگدر نقبلها، يمكن أخذها كابتن ثاني أو انلغت', 'error');
+        const msg = error && String(error.message).includes('رصيد المحفظة')
+          ? error.message : 'ما نگدر نقبلها، يمكن أخذها كابتن ثاني أو انلغت';
+        toast(msg, 'error');
       } else {
         openRides = [];
         startGps();
@@ -1450,6 +1459,8 @@
         toast('ما تحدثت الرحلة، تأكد من حالتها', 'error');
       } else if (next === 'completed') {
         toast('عاشت إيدك، اكتملت الرحلة', 'success');
+        document.dispatchEvent(new CustomEvent('masar:ride-completed'));
+        refreshWallet();
         const stopNow = readStore(STOP_KEY) === String(rideId);
         endRideExtras(rideId);
         ride = null;
