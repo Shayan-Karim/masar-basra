@@ -16,7 +16,7 @@
   </style>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
   <link href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" rel="stylesheet">
-  <link href="styles.css?v=14" rel="stylesheet">
+  <link href="styles.css?v=15" rel="stylesheet">
 </head>
 <body>
 
@@ -313,23 +313,78 @@
         <thead><tr><th>الفترة</th><th>الرحلات</th><th>الساعات</th><th>الأرباح</th></tr></thead>
         <tbody id="periodRows"></tbody>
       </table>
+    </div>
+    </div>
 </div>
 
-<div class="overlay hidden" id="settingsOverlay">
-  <div class="card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
-    <h2 id="settingsTitle">الإعدادات</h2>
-    <label class="switch-row">صوت التنبيه للطلبات الجديدة<input type="checkbox" id="soundToggle" checked></label>
-    <label class="switch-row">إبقاء الشاشة مضاءة<input type="checkbox" id="wakeToggle" checked></label>
-    <div class="settings-actions">
-      <button type="button" class="btn btn-ghost btn-block" id="settingsClose">إغلاق</button>
-      <button type="button" class="btn btn-danger btn-block" id="settingsLogout">تسجيل الخروج</button>
-    </div>
+<div class="page set-page hidden" id="settingsOverlay" role="dialog" aria-modal="true" aria-label="الإعدادات">
+  <header class="page-head">
+    <div class="set-title"><h2>الإعدادات</h2><span class="set-tag">مسار - الكابتن</span></div>
+    <button type="button" class="page-btn" id="settingsClose" aria-label="إغلاق">×</button>
+  </header>
+  <div class="page-body">
+    <section class="card set-card">
+      <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M7.5 7.5a6.4 6.4 0 0 0 0 9M16.5 7.5a6.4 6.4 0 0 1 0 9M4.5 5a10 10 0 0 0 0 14M19.5 5a10 10 0 0 1 0 14"/></svg>استقبال الطلبات والتنبيهات</h3>
+      <label class="set-row">صوت التنبيه للطلبات الجديدة<input type="checkbox" class="switch" id="soundToggle"></label>
+      <label class="set-row">الاهتزاز عند وصول طلب<input type="checkbox" class="switch" id="vibrateToggle"></label>
+      <label class="set-row">إبقاء الشاشة مضاءة أثناء العمل<input type="checkbox" class="switch" id="wakeToggle"></label>
+      <p class="set-label">أقصى مسافة للطلبات</p>
+      <div class="tabs segmented">
+        <button type="button" class="tab" data-radius="3">3 كم</button>
+        <button type="button" class="tab" data-radius="5">5 كم</button>
+        <button type="button" class="tab" data-radius="10">10 كم</button>
+        <button type="button" class="tab" data-radius="0">الكل</button>
+      </div>
+    </section>
+
+    <section class="card set-card">
+      <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/></svg>الملاحة والخريطة</h3>
+      <p class="set-label">تطبيق الملاحة المفضل</p>
+      <div class="tabs segmented">
+        <button type="button" class="tab" data-nav="google">خرائط جوجل</button>
+        <button type="button" class="tab" data-nav="waze">Waze</button>
+      </div>
+      <label class="set-row">الوضع الليلي للقيادة<input type="checkbox" class="switch" id="nightToggle"></label>
+    </section>
+
+    <section class="card set-card">
+      <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.500 8-8 9-4.500-1-8-4-8-9V6zM8.500 12l2.500 2.500 4.500-5"/></svg>الأمان والنظام</h3>
+      <button type="button" class="set-row" id="gpsRow"><span>فحص إشارة GPS</span><span class="badge" id="gpsBadge">...</span></button>
+      <button type="button" class="set-row" id="supportRow"><span>الدعم الفني المباشر (واتساب)</span><span aria-hidden="true">‹</span></button>
+      <button type="button" class="set-row" id="termsRow"><span>الشروط وسياسة الخصوصية</span><span aria-hidden="true">‹</span></button>
+    </section>
+
+    <button type="button" class="btn btn-danger btn-block" id="settingsLogout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H5v16h4M14 8l4 4-4 4M18 12H9"/></svg>تسجيل الخروج</button>
+    <p class="set-version">مسار الكابتن • الإصدار 1.0</p>
+  </div>
+</div>
+
+<div class="overlay hidden" id="termsModal">
+  <div class="card terms" role="dialog" aria-modal="true" aria-labelledby="termsTitle">
+    <h2 id="termsTitle">الشروط وسياسة الخصوصية</h2>
+    <p class="muted">مسودة أولية لتطبيق «مسار - الكابتن».</p>
+    <h3>شروط الاستخدام</h3>
+    <ul>
+      <li>تقدّم بيانات صحيحة لك ولسيارتك، ولا تشارك حسابك مع غيرك.</li>
+      <li>تلتزم بقوانين المرور وسلامة الركاب، ولا تستخدم الهاتف أثناء السير.</li>
+      <li>تلتزم بالأجرة الظاهرة في التطبيق.</li>
+      <li>يحق للإدارة إيقاف الحساب عند المخالفة.</li>
+    </ul>
+    <h3>الخصوصية</h3>
+    <ul>
+      <li>نجمع اسمك ورقمك وبيانات سيارتك وسجل رحلاتك.</li>
+      <li>نجمع رقم البطاقة الوطنية وصورتها وصورتك للتوثيق، وتطّلع عليها الإدارة.</li>
+      <li>يُرسل موقعك وأنت متصل أو في رحلة.</li>
+      <li>يرى الزبون ما يلزم للرحلة، مثل اسمك ورقمك وسيارتك وموقعك.</li>
+      <li>لطلب تعديل بياناتك أو حذفها تواصل مع الدعم.</li>
+    </ul>
+    <button type="button" class="btn btn-block" id="termsClose">إغلاق</button>
   </div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js?v=2"></script>
-<script src="driver.js?v=16"></script>
+<script src="driver.js?v=17"></script>
 </body>
 </html>
