@@ -647,7 +647,6 @@
     renderNationalId();
   });
 
-
   /* ---------- فحص GPS ---------- */
   function showGps(cls, label) {
     const badge = $('gpsBadge');
@@ -1029,7 +1028,6 @@
     }
     try {
       wakeLock = await navigator.wakeLock.request('screen');
-      // ربما توقف العمل أو الخيار أثناء الانتظار
       if (!prefs.wake || watchId === null) {
         wakeLock.release().catch(() => {});
         wakeLock = null;
@@ -1136,7 +1134,6 @@
     if (busy) switchView('work');
   }
 
-  // وقت بدء الانتظار محفوظ، فلا يعيد العدّاد من الصفر بعد التحديث
   function waitRemaining() {
     if (!ride || ride.status !== 'arrived') return WAIT_SECONDS;
     const key = 'masar_arrived_' + ride.id;
@@ -1456,7 +1453,7 @@
       const { data, error } = await db.from('rides').update(change)
         .eq('id', ride.id).eq('driver_id', user.id).eq('status', ride.status).select();
       if (error || !data || !data.length) {
-        toast('ما تحدثت الرحلة، تأكد من حالتها', 'error');
+        toast(error ? 'خطأ: ' + error.message : 'ما تحدثت الرحلة، تأكد من حالتها', 'error');
       } else if (next === 'completed') {
         toast('عاشت إيدك، اكتملت الرحلة', 'success');
         document.dispatchEvent(new CustomEvent('masar:ride-completed'));
