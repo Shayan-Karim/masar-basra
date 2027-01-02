@@ -1388,6 +1388,7 @@
     const previous = ride;
     ride = row;
     if (previous && (!row || row.id !== previous.id)) endRideExtras(previous.id);
+    document.dispatchEvent(new CustomEvent('masar:ride', { detail: row }));
     syncRideUi();
     if (!row) {
       stopWait();
@@ -1457,6 +1458,9 @@
       } else if (next === 'completed') {
         toast('عاشت إيدك، اكتملت الرحلة', 'success');
         document.dispatchEvent(new CustomEvent('masar:ride-completed'));
+        document.dispatchEvent(new CustomEvent('masar:ride-summary', {
+          detail: { ...data[0], customer_name: $('customerName').textContent }
+        }));
         refreshWallet();
         const stopNow = readStore(STOP_KEY) === String(rideId);
         endRideExtras(rideId);
