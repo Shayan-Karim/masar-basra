@@ -3,19 +3,32 @@
   const M = window.MASAR;
   const { db, APP, toast, formatIQD, escapeHtml } = M;
   const $ = (id) => document.getElementById(id);
+  const on = (id, event, fn) => { const el = $(id); if (el) el.addEventListener(event, fn); };
+
   const ACTIVE = ['accepted', 'arrived', 'in_progress'];
   const STAGES = {
     accepted: { title: 'روح على الزبون', next: 'arrived', button: 'وصلت' },
     arrived: { title: 'بانتظار الزبون', next: 'in_progress', button: 'ابدأ الرحلة' },
     in_progress: { title: 'الرحلة جارية', next: 'completed', button: 'أنهِ الرحلة' }
   };
+  const TIER_FALLBACK = {
+    economy: 'اقتصادي',
+    standard: 'عادي',
+    comfort: 'مميز',
+    family: 'عائلي',
+    vip: 'VIP',
+    women: 'نسائي'
+  };
 
-  let authMode = 'login', user, profile, driver, ride = null;
-  let map, meMarker, targetMarker, position = null, watchId = null, wakeLock = null, audio = null;
-  let openRides = [], seen = new Set(), rejected = new Set();
-  let sending = false, loading = false, channel, reloadTimer;
+  let authMode = 'login', user, profile, driver, driverPrivate = null, ride = null;
+  let map = null, meMarker = null, targetMarker = null, position = null, watchId = null, wakeLock = null, audio = null;
+  let openRides = [], allRides = [], seen = new Set(), rejected = new Set();
+  let sending = false, loading = false, loadingPrivate = false;
+  let channel = null, reloadTimer = null, pollTimer = null, locTimer = null;
   let sortedFrom = null, shownOrder = '', orderChangedAt = 0, acceptingId = null;
-  const RESORT_METERS = 50; // أقل حركة تستدعي إعادة ترتيب الطلبات
+  let tierTitles = { ...TIER_FALLBACK };
+  let nidRevealed = false, reportPeriod = 'day', selfieUrlCache = '';
+  const RESORT_METERS = 50;
   const MAX_SHOWN = 10;
   let renderedKey = '';
 
@@ -29,11 +42,11 @@
   if (!db) {
     show('auth');
     toast('أضف رابط ومفتاح Supabase في ملف config.js', 'error');
-    $('authBtn').disabled = true;
+    if ($('authBtn')) $('authBtn').disabled = true;
     return;
   }
 
-  /* ---------- اختصار العنوان (للعرض فقط) ---------- */
+  /* ---------- أدوات مساعدة ---------- */
   function shortAddress(address) {
     const original = String(address ?? '').trim();
     const parts = original.split(/[،,]/)
@@ -44,6 +57,25 @@
         !/^(محافظة|قضاء|ناحية)(\s|$)/.test(part));
     const useful = [...new Set(parts)].slice(0, 3);
     return useful.length ? useful.join('، ') : original;
+  }
+
+  function formatTrips(n) {
+    if (n === 0) return '0 رحلات';
+    if (n === 1) return 'رحلة واحدة';
+    if (n === 2) return 'رحلتان';
+    if (n <= 10) return `${n} رحلات`;
+    return `${n} رحلة`;
+  }
+
+  function maskNationalId(nid) {
+    const clean = String(nid || '').trim();
+    if (!clean) return 'غير مضافة';
+    if (clean.length <= 4) return clean;
+    return '•'.repeat(clean.length - 4) + clean.slice(-4);
+  }
+
+  function tierLabel(code) {
+    return tierTitles[code] || code || '-';
   }
 
   /* ---------- المسافات ---------- */
@@ -86,7 +118,7 @@
   }
 
   function resortOnMove() {
-    if (!position || !driver.is_online || ride || !openRides.length) return;
+    if (!position || !driver || !driver.is_online || ride || !openRides.length) return;
     if (sortedFrom && sortedFrom.live &&
         haversine(sortedFrom.lat, sortedFrom.lng, position.lat, position.lng) < RESORT_METERS) return;
     renderRequests();
@@ -105,58 +137,97 @@
   function fail(message) {
     toast(message, 'error');
     if (!$('bootScreen')) return;
-    $('bootText').textContent = message;
-    $('bootSpinner').classList.add('hidden');
-    $('bootRetry').classList.remove('hidden');
+    if ($('bootText')) $('bootText').textContent = message;
+    if ($('bootSpinner')) $('bootSpinner').classList.add('hidden');
+    if ($('bootRetry')) $('bootRetry').classList.remove('hidden');
   }
 
   function show(screen) {
     hideBoot();
-    ['auth', 'car', 'app'].forEach((s) => $(s + 'Screen').classList.toggle('hidden', s !== screen));
+    ['auth', 'car', 'app'].forEach((s) => {
+      const el = $(s + 'Screen');
+      if (el) el.classList.toggle('hidden', s !== screen);
+    });
   }
 
-  /* ---------- الدرج الجانبي ونافذة الإعدادات ---------- */
-  function openDrawer() {
-    $('drawer').classList.add('open');
-    $('menuBtn').setAttribute('aria-expanded', 'true');
+  /* ---------- ملف الكابتن، تقرير الأرباح، والإعدادات ---------- */
+  function openProfile() {
+    closeSettings();
+    closeReport();
+    if ($('profileScreen')) $('profileScreen').classList.remove('hidden');
+    if ($('menuBtn')) $('menuBtn').setAttribute('aria-expanded', 'true');
+    renderProfile();
+    loadDriverPrivate();
+    loadEarnings();
   }
 
-  function closeDrawer() {
-    $('drawer').classList.remove('open');
-    $('menuBtn').setAttribute('aria-expanded', 'false');
+  function closeProfile() {
+    if ($('profileScreen')) $('profileScreen').classList.add('hidden');
+    if ($('menuBtn')) $('menuBtn').setAttribute('aria-expanded', 'false');
+    nidRevealed = false;
+    renderNationalId();
+  }
+
+  function openReport() {
+    if ($('reportScreen')) $('reportScreen').classList.remove('hidden');
+    renderReport();
+    loadEarnings();
+  }
+
+  function closeReport() {
+    if ($('reportScreen')) $('reportScreen').classList.add('hidden');
   }
 
   function openSettings() {
-    closeDrawer();
-    $('settingsOverlay').classList.remove('hidden');
+    closeReport();
+    closeProfile();
+    if ($('settingsOverlay')) $('settingsOverlay').classList.remove('hidden');
   }
 
   function closeSettings() {
-    $('settingsOverlay').classList.add('hidden');
+    if ($('settingsOverlay')) $('settingsOverlay').classList.add('hidden');
   }
 
-  $('menuBtn').onclick = openDrawer;
-  $('avatarBtn').onclick = openDrawer;
-  $('drawerClose').onclick = closeDrawer;
-  $('drawerBackdrop').onclick = closeDrawer;
-  $('settingsBtn').onclick = openSettings;
-  $('settingsClose').onclick = closeSettings;
-  $('settingsOverlay').onclick = (e) => {
+  on('menuBtn', 'click', openProfile);
+  on('avatarBtn', 'click', openProfile);
+  on('profileClose', 'click', closeProfile);
+  on('earnCard', 'click', openReport);
+  on('reportBack', 'click', closeReport);
+  on('settingsBtn', 'click', openSettings);
+  on('settingsClose', 'click', closeSettings);
+  on('settingsOverlay', 'click', (e) => {
     if (e.target === $('settingsOverlay')) closeSettings();
-  };
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      closeDrawer();
-      closeSettings();
-    }
   });
 
-  $('soundToggle').onchange = () => {
+  on('nidToggle', 'click', () => {
+    nidRevealed = !nidRevealed;
+    renderNationalId();
+  });
+
+  on('walletBtn', 'click', () => {
+    toast('السحب والشحن الإلكتروني غير مفعّل بعد، راجع الإدارة.');
+  });
+
+  on('supportBtn', 'click', () => {
+    const raw = APP.supportPhone || APP.supportWhatsapp || '';
+    const phone = M.normalizePhone(raw);
+    if (!phone) return toast('أضف رقم الدعم (supportPhone) في ملف config.js');
+    window.open('https://wa.me/' + phone.slice(1) + '?text=' + encodeURIComponent('مرحباً، أحتاج مساعدة في حساب الكابتن - مسار'), '_blank', 'noopener');
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if ($('settingsOverlay') && !$('settingsOverlay').classList.contains('hidden')) return closeSettings();
+    if ($('reportScreen') && !$('reportScreen').classList.contains('hidden')) return closeReport();
+    if ($('profileScreen') && !$('profileScreen').classList.contains('hidden')) closeProfile();
+  });
+
+  on('soundToggle', 'change', () => {
     prefs.sound = $('soundToggle').checked;
     localStorage.setItem('masar_sound', prefs.sound ? '1' : '0');
-  };
+  });
 
-  $('wakeToggle').onchange = () => {
+  on('wakeToggle', 'change', () => {
     prefs.wake = $('wakeToggle').checked;
     localStorage.setItem('masar_wake', prefs.wake ? '1' : '0');
     if (!prefs.wake && wakeLock) {
@@ -165,17 +236,19 @@
     } else if (prefs.wake && watchId !== null) {
       keepAwake();
     }
-  };
-
-  /* ---------- الدخول والتسجيل ---------- */
-  document.querySelectorAll('[data-auth]').forEach((b) => b.onclick = () => {
-    authMode = b.dataset.auth;
-    setTabs('auth', authMode);
-    $('nameField').classList.toggle('hidden', authMode === 'login');
-    $('authBtn').textContent = authMode === 'login' ? 'دخول' : 'أنشئ الحساب';
   });
 
-  $('authForm').onsubmit = async (e) => {
+  /* ---------- الدخول والتسجيل ---------- */
+  document.querySelectorAll('[data-auth]').forEach((b) => {
+    b.onclick = () => {
+      authMode = b.dataset.auth;
+      setTabs('auth', authMode);
+      $('nameField').classList.toggle('hidden', authMode === 'login');
+      $('authBtn').textContent = authMode === 'login' ? 'دخول' : 'أنشئ الحساب';
+    };
+  });
+
+  on('authForm', 'submit', async (e) => {
     e.preventDefault();
     const email = M.phoneToEmail($('phone').value);
     const phone = M.normalizePhone($('phone').value);
@@ -196,7 +269,15 @@
       fail('صار خطأ بالاتصال، حاول مرة ثانية');
     }
     $('authBtn').disabled = false;
-  };
+  });
+
+  async function loadTiers() {
+    const tiers = await db.from('pricing_rules').select('tier_code,title_ar').eq('city', APP.city).eq('is_active', true);
+    if (!tiers.error && Array.isArray(tiers.data)) {
+      tiers.data.forEach((t) => { tierTitles[t.tier_code] = t.title_ar; });
+    }
+    return tiers;
+  }
 
   async function start(sessionUser) {
     user = sessionUser;
@@ -214,17 +295,19 @@
       show('auth');
       return toast(profile.is_active === false ? 'حسابك موقوف، راجع الإدارة' : 'هذا الحساب ليس حساب كابتن', 'error');
     }
-    const res = await db.from('drivers').select('*').eq('user_id', user.id).maybeSingle();
+    const [res, tiers] = await Promise.all([
+      db.from('drivers').select('*').eq('user_id', user.id).maybeSingle(),
+      loadTiers()
+    ]);
     if (res.error) return fail('تعذر تحميل بيانات السيارة: ' + res.error.message);
     driver = res.data;
     if (driver) return openApp();
-    const tiers = await db.from('pricing_rules').select('tier_code,title_ar').eq('city', APP.city).eq('is_active', true);
     if (tiers.error) return fail('تعذر تحميل الفئات');
     $('carTier').innerHTML = tiers.data.map((t) => `<option value="${escapeHtml(t.tier_code)}">${escapeHtml(t.title_ar)}</option>`).join('');
     show('car');
   }
 
-  $('carForm').onsubmit = async (e) => {
+  on('carForm', 'submit', async (e) => {
     e.preventDefault();
     const row = {
       user_id: user.id,
@@ -235,28 +318,71 @@
       is_verified: false,
       is_online: false
     };
-    if (!row.vehicle_model || !row.vehicle_color || !row.plate_number || !row.vehicle_tier) return toast('أكمل كل الحقول', 'error');
+    const rawNid = $('carNationalId') ? M.toEnglishDigits($('carNationalId').value.trim()).replace(/\s+/g, '') : '';
+    const selfieFile = $('carSelfie') && $('carSelfie').files ? $('carSelfie').files[0] : null;
+
+    if (!row.vehicle_model || !row.vehicle_color || !row.plate_number || !row.vehicle_tier) {
+      return toast('أكمل كل الحقول المطلوبة', 'error');
+    }
+    if (rawNid && !/^\d{8,16}$/.test(rawNid)) {
+      return toast('رقم الهوية يجب أن يكون أرقاماً فقط (عادةً 12 رقماً)', 'error');
+    }
+    if (selfieFile && selfieFile.size > 5 * 1024 * 1024) {
+      return toast('حجم الصورة كبير جداً (الحد الأقصى 5MB)', 'error');
+    }
+
     $('carBtn').disabled = true;
     const { data, error } = await db.from('drivers').insert(row).select().single();
-    $('carBtn').disabled = false;
-    if (error) return toast('ما انحفظت البيانات: ' + error.message, 'error');
+    if (error) {
+      $('carBtn').disabled = false;
+      return toast('ما انحفظت البيانات: ' + error.message, 'error');
+    }
     driver = data;
+
+    // حفظ الهوية والسيلفي (لا يعطّل الدخول إذا لم تُنفّذ جداول التوثيق بعد)
+    if (rawNid || selfieFile) {
+      let selfiePath = null;
+      if (selfieFile) {
+        const ext = (selfieFile.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+        const path = `${user.id}/selfie.${ext}`;
+        const up = await db.storage.from('driver-selfies').upload(path, selfieFile, {
+          upsert: true,
+          contentType: selfieFile.type || 'image/jpeg'
+        });
+        if (up.error) toast('تم حفظ السيارة لكن تعذر رفع الصورة: ' + up.error.message);
+        else selfiePath = path;
+      }
+      const priv = await db.from('driver_private').upsert({
+        user_id: user.id,
+        national_id: rawNid || null,
+        selfie_path: selfiePath
+      }).select().maybeSingle();
+      if (!priv.error && priv.data) driverPrivate = priv.data;
+    }
+
+    $('carBtn').disabled = false;
     await openApp();
-  };
+  });
 
   async function openApp() {
     show('app');
-    map = L.map('map').setView(APP.center, APP.zoom);
-    L.tileLayer(APP.tileUrl, { attribution: APP.tileAttribution, maxZoom: 19 }).addTo(map);
-    setTimeout(() => map.invalidateSize(), 100);
+    if (!map) {
+      map = L.map('map').setView(APP.center, APP.zoom);
+      L.tileLayer(APP.tileUrl, { attribution: APP.tileAttribution, maxZoom: 19 }).addTo(map);
+    }
+    setTimeout(() => map && map.invalidateSize(), 100);
     renderDriver();
-    channel = db.channel('driver-' + user.id)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'rides' }, scheduleReload)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers', filter: 'user_id=eq.' + user.id }, scheduleReload)
-      .subscribe();
-    setInterval(reload, 10000);
-    setInterval(sendLocation, APP.locationIntervalMs);
+    if (!channel) {
+      channel = db.channel('driver-' + user.id)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'rides' }, scheduleReload)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers', filter: 'user_id=eq.' + user.id }, scheduleReload)
+        .subscribe();
+    }
+    if (!pollTimer) pollTimer = setInterval(reload, 10000);
+    if (!locTimer) locTimer = setInterval(sendLocation, APP.locationIntervalMs);
     await reload();
+    loadDriverPrivate();
+    loadEarnings();
     if (driver.is_online) startGps();
   }
 
@@ -265,7 +391,88 @@
     reloadTimer = setTimeout(reload, 500);
   }
 
-  /* ---------- الحالة والموقع ---------- */
+  /* ---------- بيانات الكابتن والملف الشخصي ---------- */
+  function renderNationalId() {
+    const nid = driverPrivate && driverPrivate.national_id ? driverPrivate.national_id : '';
+    const toggle = $('nidToggle');
+    if ($('profNid')) $('profNid').textContent = nid ? (nidRevealed ? nid : maskNationalId(nid)) : 'غير مضافة';
+    if (toggle) {
+      toggle.classList.toggle('hidden', !nid);
+      toggle.setAttribute('aria-pressed', nidRevealed ? 'true' : 'false');
+      toggle.setAttribute('aria-label', nidRevealed ? 'إخفاء رقم الهوية' : 'إظهار رقم الهوية');
+    }
+  }
+
+  async function loadDriverPrivate() {
+    if (!user || loadingPrivate) return;
+    loadingPrivate = true;
+    try {
+      const { data, error } = await db.from('driver_private').select('*').eq('user_id', user.id).maybeSingle();
+      if (error) return; // صامت حتى لا يزعج الكابتن إذا لم يُنفّذ SQL بعد
+      driverPrivate = data;
+      renderNationalId();
+      if (data && data.selfie_path && !selfieUrlCache) {
+        const signed = await db.storage.from('driver-selfies').createSignedUrl(data.selfie_path, 3600);
+        if (!signed.error && signed.data && signed.data.signedUrl) {
+          selfieUrlCache = signed.data.signedUrl;
+          const img = $('profSelfie');
+          const fallback = $('profSelfieFallback');
+          if (img) {
+            img.onload = () => {
+              img.classList.remove('hidden');
+              if (fallback) fallback.classList.add('hidden');
+            };
+            img.onerror = () => {
+              img.classList.add('hidden');
+              if (fallback) fallback.classList.remove('hidden');
+            };
+            img.src = selfieUrlCache;
+          }
+        }
+      }
+    } finally {
+      loadingPrivate = false;
+    }
+  }
+
+  function renderProfile() {
+    if (!driver) return;
+    const verified = driver.is_verified === true;
+    const online = driver.is_online === true;
+
+    if (profile) {
+      if ($('profName')) $('profName').textContent = profile.full_name || 'كابتن';
+      if ($('profPhone')) $('profPhone').textContent = profile.phone || '';
+    }
+    renderNationalId();
+
+    const ratingVal = Number(driver.rating_avg ?? driver.rating ?? 0);
+    if ($('profRating')) {
+      $('profRating').textContent = ratingVal > 0 ? `★ ${ratingVal.toFixed(1)}` : '★ لا يوجد تقييم';
+      $('profRating').classList.toggle('wait', !(ratingVal > 0));
+    }
+
+    const doneCount = allRides.filter((r) => r.status === 'completed').length;
+    if ($('profTrips')) $('profTrips').textContent = formatTrips(doneCount);
+    if ($('profCode')) $('profCode').textContent = '#' + (driver.captain_code || user.id.slice(0, 6).toUpperCase());
+
+    if ($('profDot')) $('profDot').classList.toggle('online', online);
+    if ($('profCheck')) $('profCheck').classList.toggle('hidden', !verified);
+
+    if ($('profModel')) $('profModel').textContent = driver.vehicle_model || '-';
+    if ($('profColor')) $('profColor').textContent = driver.vehicle_color || '-';
+    if ($('profTier')) $('profTier').textContent = tierLabel(driver.vehicle_tier);
+    if ($('plateNumber')) $('plateNumber').textContent = driver.plate_number || '-';
+
+    if ($('docsStatus')) {
+      $('docsStatus').textContent = verified ? 'موثّق' : 'بانتظار المراجعة';
+      $('docsStatus').classList.toggle('wait', !verified);
+    }
+
+    const balance = Number(driver.wallet_balance ?? 0);
+    if ($('walletBalance')) $('walletBalance').textContent = formatIQD(balance);
+  }
+
   function renderDriver() {
     const verified = driver.is_verified === true;
     const online = driver.is_online === true;
@@ -277,16 +484,10 @@
     $('onlineBtn').textContent = online ? 'متصل، اضغط للتوقف' : 'ابدأ استقبال الطلبات';
     $('onlineBtn').className = 'btn btn-block ' + (online ? 'btn-danger' : 'btn-primary');
     $('onlineHint').textContent = online ? 'خلّي التطبيق مفتوح والشاشة شغّالة حتى يوصل موقعك.' : '';
-    if (profile) {
-      $('drawerName').textContent = profile.full_name || 'كابتن';
-      $('drawerPhone').textContent = profile.phone || '';
-    }
-    $('drawerModel').textContent = driver.vehicle_model || '-';
-    $('drawerColor').textContent = driver.vehicle_color || '-';
-    $('drawerPlate').textContent = driver.plate_number || '-';
-    $('drawerTier').textContent = driver.vehicle_tier || '-';
+    renderProfile();
   }
 
+  /* ---------- الصوت وGPS ---------- */
   function beep() {
     if (!prefs.sound) return;
     if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
@@ -347,7 +548,7 @@
   }
 
   async function sendLocation() {
-    if (!position || sending || !(driver.is_online || ride)) return;
+    if (!position || sending || !driver || !(driver.is_online || ride)) return;
     sending = true;
     const { lat, lng } = position;
     const jobs = [db.from('drivers').update({ current_lat: lat, current_lng: lng, updated_at: new Date().toISOString() }).eq('user_id', user.id)];
@@ -370,18 +571,18 @@
     return true;
   }
 
-  $('onlineBtn').onclick = async () => {
+  on('onlineBtn', 'click', async () => {
     $('onlineBtn').disabled = true;
     const ok = await setOnline(!driver.is_online);
     if (!ok) return renderDriver();
     if (driver.is_online) startGps();
     else if (!ride) stopGps();
     await reload();
-  };
+  });
 
   /* ---------- الطلبات والرحلة النشطة ---------- */
   async function reload() {
-    if (loading) return;
+    if (loading || !user) return;
     loading = true;
     try {
       const own = await db.from('drivers').select('*').eq('user_id', user.id).single();
@@ -408,7 +609,6 @@
     }
   }
 
-  /* ---------- أيقونات بطاقة الطلب ---------- */
   const svg = (body, box = '0 0 24 24') =>
     `<svg viewBox="${box}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
   const ICONS = {
@@ -556,7 +756,7 @@
     }
   }
 
-  $('stageBtn').onclick = async () => {
+  on('stageBtn', 'click', async () => {
     if (!ride) return;
     const { next } = STAGES[ride.status];
     if (next === 'completed' && !confirm('متأكد وصلتوا وتريد تنهي الرحلة؟')) return;
@@ -570,13 +770,170 @@
       toast('عاشت إيدك، اكتملت الرحلة', 'success');
       ride = null;
       if (!driver.is_online) stopGps();
+      loadEarnings();
     }
     $('stageBtn').disabled = false;
     await reload();
-  };
+  });
 
-  /* ---------- الأرباح والسجل ---------- */
+  /* ---------- الأرباح، ساعات العمل، والتقارير ---------- */
+  function rideDate(r) {
+    return new Date(r.completed_at || r.created_at);
+  }
+
+  function rideMinutes(r) {
+    if (r.accepted_at && r.completed_at) {
+      const diff = (new Date(r.completed_at) - new Date(r.accepted_at)) / 60000;
+      if (diff >= 1 && diff <= 600) return { minutes: diff, estimated: false };
+    }
+    return { minutes: Math.max(0, Number(r.duration_min) || 0), estimated: true };
+  }
+
+  function summarize(rows) {
+    let total = 0, cash = 0, wallet = 0, net = 0, minutes = 0, hasEstimated = false;
+    rows.forEach((r) => {
+      const fare = Number(r.final_fare_iqd ?? r.estimated_fare_iqd ?? 0);
+      const commission = Number(r.commission_iqd ?? 0);
+      total += fare;
+      if (r.payment_method === 'wallet') wallet += fare;
+      else cash += fare;
+      net += Math.max(0, fare - commission);
+      const m = rideMinutes(r);
+      minutes += m.minutes;
+      if (m.estimated) hasEstimated = true;
+    });
+    const hours = minutes / 60;
+    const rate = hours > 0 ? Math.round(total / hours) : 0;
+    return { trips: rows.length, total, cash, wallet, net, hours, rate, hasEstimated };
+  }
+
+  function startOfDay(d) {
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  }
+
+  function startOfIraqiWeek(d) {
+    const base = startOfDay(d);
+    const offset = (base.getDay() + 1) % 7; // السبت = 0
+    base.setDate(base.getDate() - offset);
+    return base;
+  }
+
+  function buildPeriodData(done, period) {
+    const now = new Date();
+    const buckets = [];
+
+    if (period === 'day') {
+      const todayStart = startOfDay(now);
+      for (let i = 0; i < 7; i++) {
+        const from = new Date(todayStart);
+        from.setDate(from.getDate() - i);
+        const to = new Date(from);
+        to.setDate(to.getDate() + 1);
+        const label = i === 0 ? 'اليوم' : i === 1 ? 'أمس' : from.toLocaleDateString('ar-IQ', { weekday: 'long' });
+        const rows = done.filter((r) => { const t = rideDate(r); return t >= from && t < to; });
+        buckets.push({ label, stats: summarize(rows) });
+      }
+      return { title: 'إجمالي أرباح اليوم', current: buckets[0].stats, buckets };
+    }
+
+    if (period === 'week') {
+      const weekStart = startOfIraqiWeek(now);
+      for (let i = 0; i < 4; i++) {
+        const from = new Date(weekStart);
+        from.setDate(from.getDate() - i * 7);
+        const to = new Date(from);
+        to.setDate(to.getDate() + 7);
+        const endDisplay = new Date(to.getTime() - 86400000);
+        const label = i === 0 ? 'هذا الأسبوع' : i === 1 ? 'الأسبوع الماضي'
+          : `${from.getDate()}/${from.getMonth() + 1} - ${endDisplay.getDate()}/${endDisplay.getMonth() + 1}`;
+        const rows = done.filter((r) => { const t = rideDate(r); return t >= from && t < to; });
+        buckets.push({ label, stats: summarize(rows) });
+      }
+      return { title: 'إجمالي أرباح الأسبوع', current: buckets[0].stats, buckets };
+    }
+
+    if (period === 'month') {
+      for (let i = 0; i < 6; i++) {
+        const from = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const to = new Date(now.getFullYear(), now.getMonth() - i + 1, 1);
+        const label = i === 0 ? 'هذا الشهر' : from.toLocaleDateString('ar-IQ', { month: 'long', year: 'numeric' });
+        const rows = done.filter((r) => { const t = rideDate(r); return t >= from && t < to; });
+        buckets.push({ label, stats: summarize(rows) });
+      }
+      return { title: 'إجمالي أرباح الشهر', current: buckets[0].stats, buckets };
+    }
+
+    const years = new Set([now.getFullYear()]);
+    done.forEach((r) => years.add(rideDate(r).getFullYear()));
+    [...years].sort((a, b) => b - a).forEach((y) => {
+      const from = new Date(y, 0, 1);
+      const to = new Date(y + 1, 0, 1);
+      const rows = done.filter((r) => { const t = rideDate(r); return t >= from && t < to; });
+      buckets.push({ label: String(y), stats: summarize(rows) });
+    });
+    return { title: 'إجمالي أرباح السنة', current: buckets[0].stats, buckets };
+  }
+
+  function renderReport() {
+    const done = allRides.filter((r) => r.status === 'completed');
+    const data = buildPeriodData(done, reportPeriod);
+    const c = data.current;
+
+    if ($('sumLabel')) $('sumLabel').textContent = data.title;
+    if ($('sumTotal')) $('sumTotal').textContent = formatIQD(c.total);
+    if ($('sumRate')) $('sumRate').textContent = `معدل الربح: ${formatIQD(c.rate)} / ساعة`;
+    if ($('sumTrips')) $('sumTrips').textContent = formatTrips(c.trips);
+    if ($('sumHours')) $('sumHours').textContent = `${c.hours.toFixed(1)} ساعة عمل`;
+    if ($('hoursNote')) $('hoursNote').classList.toggle('hidden', !(c.trips > 0 && c.hasEstimated));
+    if ($('sumCash')) $('sumCash').textContent = formatIQD(c.cash);
+    if ($('sumWallet')) $('sumWallet').textContent = formatIQD(c.wallet);
+    if ($('sumNet')) $('sumNet').textContent = formatIQD(c.net);
+
+    if ($('periodRows')) {
+      $('periodRows').innerHTML = data.buckets.map((b) => `
+        <tr>
+          <td>${escapeHtml(b.label)}</td>
+          <td>${b.stats.trips}</td>
+          <td>${b.stats.hours.toFixed(1)}</td>
+          <td>${escapeHtml(formatIQD(b.stats.total))}</td>
+        </tr>`).join('');
+    }
+  }
+
+  document.querySelectorAll('[data-period]').forEach((b) => {
+    b.onclick = () => {
+      reportPeriod = b.dataset.period;
+      setTabs('period', reportPeriod);
+      renderReport();
+    };
+  });
+
+  on('exportBtn', 'click', () => {
+    const done = allRides.filter((r) => r.status === 'completed');
+    const data = buildPeriodData(done, reportPeriod);
+    const lines = [
+      ['الفترة', 'عدد الرحلات', 'الساعات', 'إجمالي الأرباح (د.ع)', 'نقدي (د.ع)', 'محفظة (د.ع)', 'صافي الربح (د.ع)'].join(','),
+      ...data.buckets.map((b) => [
+        `"${b.label.replace(/"/g, '""')}"`,
+        b.stats.trips,
+        b.stats.hours.toFixed(1),
+        b.stats.total,
+        b.stats.cash,
+        b.stats.wallet,
+        b.stats.net
+      ].join(','))
+    ];
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `masar-earnings-${reportPeriod}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
   async function loadEarnings() {
+    if (!user) return;
     const all = [];
     for (let from = 0; ; from += 1000) {
       const { data, error } = await db.from('rides').select('*').eq('driver_id', user.id)
@@ -585,14 +942,28 @@
       all.push(...data);
       if (data.length < 1000) break;
     }
+    allRides = all;
     const done = all.filter((r) => r.status === 'completed');
-    const sum = (rows) => rows.reduce((t, r) => t + Number(r.final_fare_iqd ?? r.estimated_fare_iqd ?? 0), 0);
-    const today = new Date().toDateString();
-    $('todayTotal').textContent = formatIQD(sum(done.filter((r) => new Date(r.created_at).toDateString() === today)));
-    $('allTotal').textContent = formatIQD(sum(done));
-    $('history').innerHTML = all.slice(0, 30).map((r) =>
-      `<div class="card"><strong>${escapeHtml(shortAddress(r.dropoff_address))}</strong><p class="muted">${new Date(r.created_at).toLocaleString('ar-IQ')}</p><p>${formatIQD(r.final_fare_iqd ?? r.estimated_fare_iqd)} <span class="badge">${r.status === 'completed' ? 'مكتملة' : r.status === 'cancelled' ? 'ملغاة' : 'جارية'}</span></p></div>`
-    ).join('') || 'بعد ما عندك رحلات.';
+    const todayStart = startOfDay(new Date());
+    const todayDone = done.filter((r) => rideDate(r) >= todayStart);
+    const todayStats = summarize(todayDone);
+    const allStats = summarize(done);
+
+    if ($('todayTotal')) $('todayTotal').textContent = formatIQD(todayStats.total);
+    if ($('allTotal')) $('allTotal').textContent = formatIQD(allStats.total);
+    if ($('todayEarn')) $('todayEarn').textContent = formatIQD(todayStats.total);
+    if ($('todayHours')) $('todayHours').textContent = `${todayStats.hours.toFixed(1)} ساعة`;
+    if ($('profTrips')) $('profTrips').textContent = formatTrips(done.length);
+
+    if ($('history')) {
+      $('history').innerHTML = all.slice(0, 30).map((r) =>
+        `<div class="card"><strong>${escapeHtml(shortAddress(r.dropoff_address))}</strong><p class="muted">${new Date(r.created_at).toLocaleString('ar-IQ')}</p><p>${formatIQD(r.final_fare_iqd ?? r.estimated_fare_iqd)} <span class="badge">${r.status === 'completed' ? 'مكتملة' : r.status === 'cancelled' ? 'ملغاة' : 'جارية'}</span></p></div>`
+      ).join('') || 'بعد ما عندك رحلات.';
+    }
+
+    if ($('reportScreen') && !$('reportScreen').classList.contains('hidden')) {
+      renderReport();
+    }
   }
 
   function switchView(view) {
@@ -602,16 +973,15 @@
     if (view === 'earn') loadEarnings();
   }
 
-  document.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => switchView(b.dataset.view));
-  document.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => {
-    switchView(b.dataset.go);
-    closeDrawer();
+  document.querySelectorAll('[data-view]').forEach((b) => {
+    b.onclick = () => switchView(b.dataset.view);
   });
 
   async function doLogout() {
     if (ride) return toast('أنهِ الرحلة قبل تسجيل الخروج', 'error');
     if (driver && driver.is_online && !(await setOnline(false))) return;
-    closeDrawer();
+    closeReport();
+    closeProfile();
     closeSettings();
     stopGps();
     if (channel) db.removeChannel(channel);
@@ -619,8 +989,8 @@
     location.reload();
   }
 
-  $('logoutBtn').onclick = doLogout;
-  $('drawerLogout').onclick = doLogout;
+  on('logoutBtn', 'click', doLogout);
+  on('settingsLogout', 'click', doLogout);
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden || !driver) return;
