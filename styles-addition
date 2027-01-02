@@ -1,0 +1,25 @@
+
+/* ---------- الرحلة الجارية (تطبيق الكابتن) ---------- */
+.req-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.req-title h2 { font-size: 1.3rem; font-weight: 900; line-height: 1.4; }
+.live-dot { width: 11px; height: 11px; flex: none; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px rgba(0, 200, 117, .22), 0 0 12px var(--green); }
+.req-pill.pay { flex: none; gap: 8px; white-space: nowrap; }
+.pay i { width: 5px; height: 5px; border-radius: 50%; background: rgba(255, 255, 255, .6); }
+.wallet-note { margin-top: 10px; padding: 6px 10px; border-radius: 8px; background: #FFF1CC; color: #7A4E00; font-size: .8rem; }
+.customer-strip { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 16px; padding: 8px 10px; border-radius: 10px; background: #F6F8FA; }
+.customer-info { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: .85rem; color: #718096; }
+.customer-info svg { width: 22px; height: 22px; flex: none; color: var(--ink); }
+.customer-info strong { color: var(--ink); overflow-wrap: anywhere; }
+.contact-actions { display: flex; gap: 8px; margin-inline-start: auto; }
+.mini { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 6px 12px; border-radius: 9px; background: #E8EDF4; color: var(--ink); font-size: .82rem; text-decoration: none; }
+.mini.whatsapp { background: #D3F3E5; color: #05603A; }
+.mini svg, .req-actions .btn svg { width: 18px; height: 18px; flex: none; }
+.req .ride-btn { flex: 1; padding-inline: 8px; border-radius: 10px; }
+.req .btn-primary.ride-btn { color: #fff; }
+
+/* ---------- تصفّح الطلبات أفقياً ---------- */
+.requests-count { font-weight: 700; font-size: .9rem; margin-bottom: 6px; }
+.req-carousel { display: flex; align-items: flex-start; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: 6px; overscroll-behavior-x: contain; padding: 4px 6px 16px; }
+.req-carousel > .req { flex: 0 0 88%; min-width: 0; margin: 0; scroll-snap-align: start; }
+.req-carousel > .req:only-child { flex-basis: 100%; }
+.req-number { margin-bottom: 8px; color: #718096; font-size: .78rem; font-weight: 700; }
