@@ -27,8 +27,24 @@
       b.classList.toggle('active', b.dataset[attr] === value));
   }
 
+  // تُحذف من الصفحة نهائياً حتى لا تظهر فوق الخريطة أبداً
+  function hideBoot() {
+    const boot = $('bootScreen');
+    if (boot) boot.remove();
+  }
+
+  // أثناء الإقلاع: رسالة وزر إعادة المحاولة. بعده: تنبيه فقط
+  function fail(message) {
+    toast(message, 'error');
+    if (!$('bootScreen')) return;
+    $('bootText').textContent = message;
+    $('bootSpinner').classList.add('hidden');
+    $('bootRetry').classList.remove('hidden');
+  }
+
   function show(screen) {
-    ['boot', 'auth', 'car', 'app'].forEach((s) => $(s + 'Screen').classList.toggle('hidden', s !== screen));
+    hideBoot();
+    ['auth', 'car', 'app'].forEach((s) => $(s + 'Screen').classList.toggle('hidden', s !== screen));
   }
 
   /* ---------- الدخول والتسجيل ---------- */
@@ -51,10 +67,15 @@
     const { data, error } = authMode === 'login'
       ? await db.auth.signInWithPassword({ email, password })
       : await db.auth.signUp({ email, password, options: { data: { full_name: name, phone, role: 'driver' } } });
-    $('authBtn').disabled = false;
+    if (error || !data.session) $('authBtn').disabled = false;
     if (error) return toast(authMode === 'login' ? 'تعذر الدخول، تأكد من الرقم وكلمة المرور' : 'تعذر التسجيل: ' + error.message, 'error');
     if (!data.session) return toast('أوقف خيار Confirm Email من إعدادات Supabase', 'error');
-    await start(data.session.user);
+    try {
+      await start(data.session.user);
+    } catch (err) {
+      fail('صار خطأ بالاتصال، حاول مرة ثانية');
+    }
+    $('authBtn').disabled = false;
   };
 
   async function start(sessionUser) {
@@ -66,7 +87,7 @@
         .insert({ id: user.id, full_name: meta.full_name, phone: meta.phone, role: 'driver' })
         .select().single());
     }
-    if (error) { show('auth'); return toast('تعذر تحميل الحساب: ' + error.message, 'error'); }
+    if (error) return fail('تعذر تحميل الحساب: ' + error.message);
     profile = data;
     if (profile.is_active === false || profile.role !== 'driver') {
       await db.auth.signOut();
@@ -74,13 +95,13 @@
       return toast(profile.is_active === false ? 'حسابك موقوف، راجع الإدارة' : 'هذا الحساب ليس حساب كابتن', 'error');
     }
     const res = await db.from('drivers').select('*').eq('user_id', user.id).maybeSingle();
-    if (res.error) { show('auth'); return toast('تعذر تحميل بيانات السيارة: ' + res.error.message, 'error'); }
+    if (res.error) return fail('تعذر تحميل بيانات السيارة: ' + res.error.message);
     driver = res.data;
     if (driver) return openApp();
-    show('car');
     const tiers = await db.from('pricing_rules').select('tier_code,title_ar').eq('city', APP.city).eq('is_active', true);
-    if (tiers.error) return toast('تعذر تحميل الفئات', 'error');
+    if (tiers.error) return fail('تعذر تحميل الفئات');
     $('carTier').innerHTML = tiers.data.map((t) => `<option value="${escapeHtml(t.tier_code)}">${escapeHtml(t.title_ar)}</option>`).join('');
+    show('car');
   }
 
   $('carForm').onsubmit = async (e) => {
@@ -391,10 +412,16 @@
     if (map) reload();
   });
 
-  db.auth.getSession()
-    .then(({ data }) => {
-      if (data.session) return start(data.session.user);
-      show('auth');
-    })
-    .catch(() => show('auth'));
+  async function boot() {
+    try {
+      const { data, error } = await db.auth.getSession();
+      if (error) throw error;
+      if (data.session) await start(data.session.user);
+      else show('auth');
+    } catch (err) {
+      fail('تعذر فحص الجلسة، تأكد من الإنترنت');
+    }
+  }
+
+  boot();
 })();
