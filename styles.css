@@ -410,3 +410,29 @@ td .input { min-width: 90px; }
 .night-driving-mode #problemModal .btn-ghost { color: #F1F5F9; border-color: #475569; }
 .night-driving-mode .stop-after { background: #E2E8F0; }
 
+/* ---------- الدرج الجانبي للعمليات والمالية ---------- */
+.drawer .drawer-panel { width: min(86vw, 340px); gap: 0; padding: 0 0 env(safe-area-inset-bottom); background: var(--bg); }
+.drawer .drawer-head { gap: 10px; padding: calc(16px + env(safe-area-inset-top)) 14px 16px; background: var(--ink); color: #fff; }
+.drawer-avatar { flex: none; width: 52px; height: 52px; }
+.drawer-avatar img, .drawer-avatar svg { display: block; width: 52px; height: 52px; border-radius: 50%; object-fit: cover; }
+.drawer-who { flex: 1; min-width: 0; }
+.drawer-who strong { display: block; overflow-wrap: anywhere; }
+.drawer-who .badge:not(.ok) { background: #334155; color: #CBD5E1; }
+.drawer .drawer-close { flex: none; background: rgba(255, 255, 255, .1); color: #fff; }
+.drawer-money { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 12px; }
+.drawer-money div { padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+.drawer-money small, .drawer-money span { display: block; color: var(--muted); font-size: .75rem; }
+.drawer-money strong { display: block; font-size: 1.05rem; color: var(--ink); }
+.drawer-nav { display: grid; gap: 8px; padding: 0 12px; }
+.drawer-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); text-align: start; font-weight: 600; font-size: .9rem; }
+.drawer-item svg { width: 20px; height: 20px; flex: none; color: var(--green); }
+.drawer-item > span:first-of-type { flex: 1; }
+.drawer-item b { color: var(--muted); font-size: 1.2rem; }
+.drawer-foot { margin-top: auto; padding: 14px; text-align: center; color: var(--muted); font-size: .75rem; }
+#walletModal { z-index: 1250; }
+
+.night-driving-mode .drawer .drawer-panel { background: #0B1120; color: #F1F5F9; }
+.night-driving-mode .drawer-money div, .night-driving-mode .drawer-item, .night-driving-mode #walletModal .card { background: #1E293B; border-color: #334155; color: #F1F5F9; }
+.night-driving-mode .drawer-money strong { color: #F1F5F9; }
+.night-driving-mode .drawer-money small, .night-driving-mode .drawer-money span, .night-driving-mode .drawer-item b, .night-driving-mode .drawer-foot, .night-driving-mode #walletModal .muted { color: #94A3B8; }
+
