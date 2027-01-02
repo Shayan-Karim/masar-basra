@@ -16,7 +16,7 @@
   </style>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
   <link href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" rel="stylesheet">
-  <link href="styles.css?v=13" rel="stylesheet">
+  <link href="styles.css?v=14" rel="stylesheet">
 </head>
 <body>
 
@@ -201,8 +201,11 @@
     </div>
 
     <button type="button" class="earn-card" id="earnCard">
-      <span><strong>الأرباح وساعات العمل</strong><span>اليوم: <span id="todayEarn">...</span> • <span id="todayHours">...</span></span></span>
-      <b aria-hidden="true">‹</b>
+      <span class="earn-info">
+        <strong>الأرباح وساعات العمل</strong>
+        <span>اليوم: <span id="todayEarn">...</span> • <span id="todayHours">...</span></span>
+      </span>
+      <span class="earn-cta">اضغط لمزيد من التفاصيل</span>
     </button>
 
     <div class="card wallet-strip">
