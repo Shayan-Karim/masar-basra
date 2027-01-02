@@ -57,6 +57,7 @@
     setInterval(checkSos, 10000);
     setInterval(checkPendingKyc, 15000);
     setInterval(() => { if (view === 'live' || view === 'stats') refresh(); }, 30000);
+    document.dispatchEvent(new CustomEvent('masar:admin-ready'));
     await Promise.all([checkSos(), checkPendingKyc()]);
     await refresh();
   }
@@ -74,6 +75,7 @@
       pricing: loadPricing,
       sos: loadSos,
       test: loadTest,
+      wallet: () => (window.loadWalletAdmin ? window.loadWalletAdmin() : toast('ملف wallet-admin.js غير محمّل', 'error')),
       challenges: () => (window.loadQuestsAdmin ? window.loadQuestsAdmin() : toast('ملف quests-admin.js غير مرفوع أو غير محمّل', 'error'))
     }[view]();
   }
@@ -82,7 +84,7 @@
     b.onclick = async () => {
       view = b.dataset.view;
       document.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('active', x === b));
-      ['stats', 'drivers', 'live', 'pricing', 'sos', 'test', 'challenges'].forEach((v) => $(v + 'View').classList.toggle('hidden', v !== view));
+      ['stats', 'drivers', 'live', 'pricing', 'sos', 'test', 'challenges', 'wallet'].forEach((v) => $(v + 'View').classList.toggle('hidden', v !== view));
       await refresh();
     };
   });
