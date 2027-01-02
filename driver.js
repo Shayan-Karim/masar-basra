@@ -14,12 +14,65 @@
   let map, meMarker, targetMarker, position = null, watchId = null, wakeLock = null, audio = null;
   let openRides = [], seen = new Set(), rejected = new Set();
   let sending = false, loading = false, channel, reloadTimer;
+  let sortedFrom = null, shownOrder = '', orderChangedAt = 0, acceptingId = null;
+  const RESORT_METERS = 50; // أقل حركة تستدعي إعادة ترتيب الطلبات
+  const MAX_SHOWN = 10;
 
   if (!db) {
     show('auth');
     toast('أضف رابط ومفتاح Supabase في ملف config.js', 'error');
     $('authBtn').disabled = true;
     return;
+  }
+
+  /* ---------- المسافات ---------- */
+  // المسافة على خط مستقيم بالأمتار (Haversine)
+  function haversine(lat1, lng1, lat2, lng2) {
+    const rad = (deg) => (deg * Math.PI) / 180;
+    const a = Math.sin(rad(lat2 - lat1) / 2) ** 2 +
+      Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lng2 - lng1) / 2) ** 2;
+    return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a)));
+  }
+
+  // موقع GPS الحالي، أو آخر موقع محفوظ كبديل مؤقت
+  function captainLocation() {
+    if (position) return { lat: position.lat, lng: position.lng, live: true };
+    if (driver && driver.current_lat != null && driver.current_lng != null) {
+      return { lat: Number(driver.current_lat), lng: Number(driver.current_lng), live: false };
+    }
+    return null;
+  }
+
+  function distanceToPickup(from, r) {
+    if (!from || r.pickup_lat == null || r.pickup_lng == null) return null;
+    return haversine(from.lat, from.lng, Number(r.pickup_lat), Number(r.pickup_lng));
+  }
+
+  function distanceLabel(from, meters) {
+    if (!from) return 'بانتظار تحديد موقعك';
+    if (meters === null) return 'موقع الزبون غير متوفر';
+    const rounded = Math.round(meters / 10) * 10;
+    const text = rounded < 1000 ? rounded + ' م' : (meters / 1000).toFixed(1) + ' كم';
+    return 'يبعد عنك ' + text + (from.live ? '' : ' (حسب آخر موقع محفوظ)');
+  }
+
+  // الأقرب أولاً، وبدون موقع: الأحدث أولاً
+  function sortedRides(from) {
+    const newest = (a, b) => new Date(b.created_at) - new Date(a.created_at);
+    return [...openRides].sort((a, b) => {
+      if (!from) return newest(a, b);
+      const da = distanceToPickup(from, a) ?? Number.MAX_SAFE_INTEGER;
+      const db_ = distanceToPickup(from, b) ?? Number.MAX_SAFE_INTEGER;
+      return da - db_ || newest(a, b);
+    });
+  }
+
+  // تحديث فوري عند أول إشارة GPS أو عند حركة ملحوظة
+  function resortOnMove() {
+    if (!position || !driver.is_online || ride || !openRides.length) return;
+    if (sortedFrom && sortedFrom.live &&
+        haversine(sortedFrom.lat, sortedFrom.lng, position.lat, position.lng) < RESORT_METERS) return;
+    renderRequests();
   }
 
   function setTabs(attr, value) {
@@ -198,6 +251,7 @@
         map.setView(at, 15);
         sendLocation();
       }
+      resortOnMove();
     }, () => {
       position = null;
       toast('ما نگدر نحصل موقعك، فعّل GPS واسمح للمتصفح', 'error');
@@ -263,7 +317,7 @@
       openRides = [];
       if (!ride && driver.is_online && driver.is_verified) {
         const res = await db.from('rides').select('*').eq('status', 'requested').is('driver_id', null)
-          .eq('city', APP.city).eq('tier_code', driver.vehicle_tier).order('created_at', { ascending: false }).limit(10);
+          .eq('city', APP.city).eq('tier_code', driver.vehicle_tier).order('created_at', { ascending: false }).limit(100);
         if (res.error) toast('تعذر تحميل الطلبات: ' + res.error.message, 'error');
         else openRides = res.data.filter((r) => !rejected.has(r.id));
       }
@@ -278,33 +332,59 @@
   function renderRequests() {
     const box = $('requests');
     box.innerHTML = '';
-    openRides.forEach((r) => {
+    const from = captainLocation();
+    sortedFrom = from;
+    const list = sortedRides(from).slice(0, MAX_SHOWN);
+    const order = list.map((r) => r.id).join();
+    if (shownOrder && order !== shownOrder) orderChangedAt = Date.now();
+    shownOrder = order;
+    list.forEach((r) => {
       const card = document.createElement('div');
       card.className = 'card';
-      card.innerHTML = `<strong>من: ${escapeHtml(r.pickup_address)}</strong><p>إلى: ${escapeHtml(r.dropoff_address)}</p><p class="muted">${Number(r.distance_km)} كم، ${Number(r.duration_min)} دقيقة، ${r.payment_method === 'wallet' ? 'محفظة' : 'نقدي'}</p><p class="price">${formatIQD(r.estimated_fare_iqd)}</p><div class="row"><button type="button" class="btn btn-primary grow">اقبل</button><button type="button" class="btn btn-ghost">ارفض</button></div>`;
+      const badgeClass = from && from.live ? 'ok' : 'wait';
+      card.innerHTML = `<span class="badge ${badgeClass}">${escapeHtml(distanceLabel(from, distanceToPickup(from, r)))}</span><p><strong>من: ${escapeHtml(r.pickup_address)}</strong></p><p>إلى: ${escapeHtml(r.dropoff_address)}</p><p class="muted">مسافة الرحلة ${Number(r.distance_km)} كم، ${Number(r.duration_min)} دقيقة، ${r.payment_method === 'wallet' ? 'محفظة' : 'نقدي'}</p><p class="price">${formatIQD(r.estimated_fare_iqd)}</p><div class="row"><button type="button" class="btn btn-primary grow">اقبل</button><button type="button" class="btn btn-ghost">ارفض</button></div>`;
       const [accept, reject] = card.querySelectorAll('button');
-      accept.onclick = () => acceptRide(r.id, accept);
+      accept.disabled = reject.disabled = acceptingId !== null;
+      // حماية من لمسة تقع على طلب ثاني لحظة تغيّر الترتيب
+      const justMoved = () => {
+        if (Date.now() - orderChangedAt > 700) return false;
+        toast('تغيّر ترتيب الطلبات، تأكد واضغط مرة ثانية');
+        return true;
+      };
+      accept.onclick = () => { if (!justMoved()) acceptRide(r.id); };
       reject.onclick = () => {
+        if (justMoved()) return;
         rejected.add(r.id);
         openRides = openRides.filter((x) => x.id !== r.id);
+        shownOrder = '';
         renderRequests();
       };
       box.appendChild(card);
     });
-    if (!openRides.length && !ride) box.textContent = driver.is_online ? 'ماكو طلبات هسه، ننتظر...' : 'أنت غير متصل.';
+    if (!list.length && !ride) box.textContent = driver.is_online ? 'ماكو طلبات هسه، ننتظر...' : 'أنت غير متصل.';
   }
 
-  async function acceptRide(id, button) {
-    button.disabled = true;
-    const { error } = await db.rpc('accept_ride', { p_ride_id: id });
-    // نتأكد من قاعدة البيانات أن الرحلة صارت إلنا
-    const check = await db.from('rides').select('*').eq('id', id).eq('driver_id', user.id).maybeSingle();
-    if (error || !check.data || !ACTIVE.includes(check.data.status)) {
-      toast('ما نگدر نقبلها، يمكن أخذها كابتن ثاني أو انلغت', 'error');
-    } else {
-      startGps();
-      await setRide(check.data);
-      sendLocation();
+  async function acceptRide(id) {
+    if (acceptingId !== null) return;
+    acceptingId = id;
+    renderRequests();
+    try {
+      const { error } = await db.rpc('accept_ride', { p_ride_id: id });
+      // نتأكد من قاعدة البيانات أن الرحلة صارت إلنا
+      const check = await db.from('rides').select('*').eq('id', id).eq('driver_id', user.id).maybeSingle();
+      if (error || !check.data || !ACTIVE.includes(check.data.status)) {
+        toast('ما نگدر نقبلها، يمكن أخذها كابتن ثاني أو انلغت', 'error');
+      } else {
+        openRides = [];
+        startGps();
+        await setRide(check.data);
+        sendLocation();
+      }
+    } catch (err) {
+      toast('صار خطأ بالاتصال، حاول مرة ثانية', 'error');
+    } finally {
+      acceptingId = null;
+      renderRequests();
     }
     await reload();
   }
