@@ -129,6 +129,7 @@
               </a>
             </div>
           </div>
+          <p class="wait-box hidden" id="waitBox"></p>
           <div class="req-actions">
             <a class="btn ride-btn" id="navLink" target="_blank" rel="noopener">
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21 3l-7 18-3-8-8-3z"/></svg>
@@ -139,6 +140,8 @@
               <span id="stageText"></span>
             </button>
           </div>
+          <label class="stop-after">توقف عن استقبال الطلبات بعد هذه الرحلة<input type="checkbox" class="switch" id="stopAfter"></label>
+          <button type="button" class="problem-link" id="problemBtn">مشكلة في الرحلة؟</button>
         </div>
       </article>
       <p class="requests-count hidden" id="requestsCount" aria-live="polite"></p>
@@ -359,6 +362,19 @@
   </div>
 </div>
 
+<div class="overlay hidden" id="problemModal">
+  <div class="card terms" role="dialog" aria-modal="true" aria-labelledby="problemTitle">
+    <h2 id="problemTitle">مشكلة في الرحلة؟</h2>
+    <p id="problemText"></p>
+    <p class="wait-box hidden" id="waitText"></p>
+    <div class="settings-actions">
+      <button type="button" class="btn btn-danger btn-block hidden" id="noShowBtn" disabled>إلغاء الرحلة (الزبون لم يحضر)</button>
+      <button type="button" class="btn btn-primary btn-block" id="problemSupport">تواصل مع الدعم (واتساب)</button>
+      <button type="button" class="btn btn-ghost btn-block" id="problemClose">إغلاق</button>
+    </div>
+  </div>
+</div>
+
 <div class="overlay hidden" id="termsModal">
   <div class="card terms" role="dialog" aria-modal="true" aria-labelledby="termsTitle">
     <h2 id="termsTitle">الشروط وسياسة الخصوصية</h2>
@@ -385,6 +401,6 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js?v=2"></script>
-<script src="driver.js?v=17"></script>
+<script src="driver.js?v=18"></script>
 </body>
 </html>
