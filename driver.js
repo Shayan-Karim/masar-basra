@@ -19,6 +19,13 @@
   const MAX_SHOWN = 10;
   let renderedKey = '';
 
+  const prefs = {
+    sound: localStorage.getItem('masar_sound') !== '0',
+    wake: localStorage.getItem('masar_wake') !== '0'
+  };
+  if ($('soundToggle')) $('soundToggle').checked = prefs.sound;
+  if ($('wakeToggle')) $('wakeToggle').checked = prefs.wake;
+
   if (!db) {
     show('auth');
     toast('أضف رابط ومفتاح Supabase في ملف config.js', 'error');
@@ -40,7 +47,6 @@
   }
 
   /* ---------- المسافات ---------- */
-  // المسافة على خط مستقيم بالأمتار (Haversine)
   function haversine(lat1, lng1, lat2, lng2) {
     const rad = (deg) => (deg * Math.PI) / 180;
     const a = Math.sin(rad(lat2 - lat1) / 2) ** 2 +
@@ -48,7 +54,6 @@
     return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a)));
   }
 
-  // موقع GPS الحالي، أو آخر موقع محفوظ كبديل مؤقت
   function captainLocation() {
     if (position) return { lat: position.lat, lng: position.lng, live: true };
     if (driver && driver.current_lat != null && driver.current_lng != null) {
@@ -70,7 +75,6 @@
     return 'يبعد عنك ' + text + (from.live ? '' : ' (حسب آخر موقع محفوظ)');
   }
 
-  // الأقرب أولاً، وبدون موقع: الأحدث أولاً
   function sortedRides(from) {
     const newest = (a, b) => new Date(b.created_at) - new Date(a.created_at);
     return [...openRides].sort((a, b) => {
@@ -81,7 +85,6 @@
     });
   }
 
-  // تحديث فوري عند أول إشارة GPS أو عند حركة ملحوظة
   function resortOnMove() {
     if (!position || !driver.is_online || ride || !openRides.length) return;
     if (sortedFrom && sortedFrom.live &&
@@ -94,13 +97,11 @@
       b.classList.toggle('active', b.dataset[attr] === value));
   }
 
-  // تُحذف من الصفحة نهائياً حتى لا تظهر فوق الخريطة أبداً
   function hideBoot() {
     const boot = $('bootScreen');
     if (boot) boot.remove();
   }
 
-  // أثناء الإقلاع: رسالة وزر إعادة المحاولة. بعده: تنبيه فقط
   function fail(message) {
     toast(message, 'error');
     if (!$('bootScreen')) return;
@@ -113,6 +114,58 @@
     hideBoot();
     ['auth', 'car', 'app'].forEach((s) => $(s + 'Screen').classList.toggle('hidden', s !== screen));
   }
+
+  /* ---------- الدرج الجانبي ونافذة الإعدادات ---------- */
+  function openDrawer() {
+    $('drawer').classList.add('open');
+    $('menuBtn').setAttribute('aria-expanded', 'true');
+  }
+
+  function closeDrawer() {
+    $('drawer').classList.remove('open');
+    $('menuBtn').setAttribute('aria-expanded', 'false');
+  }
+
+  function openSettings() {
+    closeDrawer();
+    $('settingsOverlay').classList.remove('hidden');
+  }
+
+  function closeSettings() {
+    $('settingsOverlay').classList.add('hidden');
+  }
+
+  $('menuBtn').onclick = openDrawer;
+  $('avatarBtn').onclick = openDrawer;
+  $('drawerClose').onclick = closeDrawer;
+  $('drawerBackdrop').onclick = closeDrawer;
+  $('settingsBtn').onclick = openSettings;
+  $('settingsClose').onclick = closeSettings;
+  $('settingsOverlay').onclick = (e) => {
+    if (e.target === $('settingsOverlay')) closeSettings();
+  };
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeDrawer();
+      closeSettings();
+    }
+  });
+
+  $('soundToggle').onchange = () => {
+    prefs.sound = $('soundToggle').checked;
+    localStorage.setItem('masar_sound', prefs.sound ? '1' : '0');
+  };
+
+  $('wakeToggle').onchange = () => {
+    prefs.wake = $('wakeToggle').checked;
+    localStorage.setItem('masar_wake', prefs.wake ? '1' : '0');
+    if (!prefs.wake && wakeLock) {
+      wakeLock.release().catch(() => {});
+      wakeLock = null;
+    } else if (prefs.wake && watchId !== null) {
+      keepAwake();
+    }
+  };
 
   /* ---------- الدخول والتسجيل ---------- */
   document.querySelectorAll('[data-auth]').forEach((b) => b.onclick = () => {
@@ -201,7 +254,7 @@
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rides' }, scheduleReload)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers', filter: 'user_id=eq.' + user.id }, scheduleReload)
       .subscribe();
-    setInterval(reload, 10000); // احتياط إذا انقطع Realtime
+    setInterval(reload, 10000);
     setInterval(sendLocation, APP.locationIntervalMs);
     await reload();
     if (driver.is_online) startGps();
@@ -215,15 +268,27 @@
   /* ---------- الحالة والموقع ---------- */
   function renderDriver() {
     const verified = driver.is_verified === true;
-    $('verifyBadge').textContent = verified ? 'موثّق' : 'بانتظار موافقة الإدارة';
-    $('verifyBadge').className = 'badge ' + (verified ? 'ok' : 'wait');
+    const online = driver.is_online === true;
+    $('verifyText').textContent = verified ? 'موثّق' : 'بانتظار التوثيق';
+    $('verifyBadge').classList.toggle('wait', !verified);
+    $('avatarBtn').classList.toggle('online', online);
+    $('avatarBtn').setAttribute('aria-label', online ? 'حسابي، متصل' : 'حسابي، غير متصل');
     $('onlineBtn').disabled = !verified;
-    $('onlineBtn').textContent = driver.is_online ? 'متصل، اضغط للتوقف' : 'ابدأ استقبال الطلبات';
-    $('onlineBtn').className = 'btn btn-block ' + (driver.is_online ? 'btn-danger' : 'btn-primary');
-    $('onlineHint').textContent = driver.is_online ? 'خلّي التطبيق مفتوح والشاشة شغّالة حتى يوصل موقعك.' : '';
+    $('onlineBtn').textContent = online ? 'متصل، اضغط للتوقف' : 'ابدأ استقبال الطلبات';
+    $('onlineBtn').className = 'btn btn-block ' + (online ? 'btn-danger' : 'btn-primary');
+    $('onlineHint').textContent = online ? 'خلّي التطبيق مفتوح والشاشة شغّالة حتى يوصل موقعك.' : '';
+    if (profile) {
+      $('drawerName').textContent = profile.full_name || 'كابتن';
+      $('drawerPhone').textContent = profile.phone || '';
+    }
+    $('drawerModel').textContent = driver.vehicle_model || '-';
+    $('drawerColor').textContent = driver.vehicle_color || '-';
+    $('drawerPlate').textContent = driver.plate_number || '-';
+    $('drawerTier').textContent = driver.vehicle_tier || '-';
   }
 
   function beep() {
+    if (!prefs.sound) return;
     if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
     if (!audio) return;
     [0, 0.3, 0.6].forEach((delay) => {
@@ -237,7 +302,6 @@
     });
   }
 
-  // المتصفح لا يسمح بالصوت إلا بعد لمسة من المستخدم
   document.addEventListener('pointerdown', () => {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!audio && Ctx) audio = new Ctx();
@@ -245,6 +309,7 @@
   });
 
   async function keepAwake() {
+    if (!prefs.wake) return;
     try {
       if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
     } catch (err) {
@@ -369,7 +434,6 @@
       ? `أقرب ${list.length} من ${openRides.length} طلب`
       : `عدد الطلبات: ${list.length}`;
 
-    // نرسم فقط عند وجود تغيير حتى لا ترمش القائمة
     const key = JSON.stringify([acceptingId, Boolean(ride), driver.is_online, openRides.length,
       list.map((r) => [r.id, distanceLabel(from, distanceToPickup(from, r))])]);
     if (key === renderedKey) return;
@@ -402,7 +466,6 @@
         </div>`;
       const [accept, reject] = card.querySelectorAll('button');
       accept.disabled = reject.disabled = acceptingId !== null;
-      // حماية من لمسة تقع على طلب ثاني لحظة تغيّر الترتيب
       const justMoved = () => {
         if (Date.now() - orderChangedAt > 700) return false;
         toast('تغيّر ترتيب الطلبات، تأكد واضغط مرة ثانية');
@@ -427,7 +490,6 @@
     renderRequests();
     try {
       const { error } = await db.rpc('accept_ride', { p_ride_id: id });
-      // نتأكد من قاعدة البيانات أن الرحلة صارت إلنا
       const check = await db.from('rides').select('*').eq('id', id).eq('driver_id', user.id).maybeSingle();
       if (error || !check.data || !ACTIVE.includes(check.data.status)) {
         toast('ما نگدر نقبلها، يمكن أخذها كابتن ثاني أو انلغت', 'error');
@@ -533,21 +595,32 @@
     ).join('') || 'بعد ما عندك رحلات.';
   }
 
-  document.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => {
-    setTabs('view', b.dataset.view);
-    $('workView').classList.toggle('hidden', b.dataset.view !== 'work');
-    $('earnView').classList.toggle('hidden', b.dataset.view !== 'earn');
-    if (b.dataset.view === 'earn') loadEarnings();
+  function switchView(view) {
+    setTabs('view', view);
+    $('workView').classList.toggle('hidden', view !== 'work');
+    $('earnView').classList.toggle('hidden', view !== 'earn');
+    if (view === 'earn') loadEarnings();
+  }
+
+  document.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => switchView(b.dataset.view));
+  document.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => {
+    switchView(b.dataset.go);
+    closeDrawer();
   });
 
-  $('logoutBtn').onclick = async () => {
+  async function doLogout() {
     if (ride) return toast('أنهِ الرحلة قبل تسجيل الخروج', 'error');
-    if (driver.is_online && !(await setOnline(false))) return;
+    if (driver && driver.is_online && !(await setOnline(false))) return;
+    closeDrawer();
+    closeSettings();
     stopGps();
     if (channel) db.removeChannel(channel);
     await db.auth.signOut();
     location.reload();
-  };
+  }
+
+  $('logoutBtn').onclick = doLogout;
+  $('drawerLogout').onclick = doLogout;
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden || !driver) return;
