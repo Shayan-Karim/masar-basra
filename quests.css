@@ -58,3 +58,12 @@
 .night-driving-mode .q-list li { border-color: #24324D; }
 .night-driving-mode .q-list li.me { background: #062E24; color: #D1FAE5; }
 .night-driving-mode .q-list b { color: #34D399; }
+/* توافق مع styles.css */
+.drawer-item .q-cup { width: 20px; height: 20px; flex: 0 0 20px; color: var(--gold, #FFB800); }
+.q-rules h4 { margin: 10px 0 4px; font-size: .92rem; }
+.q-rules ul { padding-inline-start: 20px; margin-bottom: 8px; font-size: .88rem; }
+.q-modal-top { border-radius: 22px 22px 0 0; }
+.qa-item .drv-actions { display: flex; gap: 8px; margin-top: 10px; }
+.qa-item .drv-actions .btn { flex: 1; min-height: 42px; }
+#wlRefresh { margin: 8px 0 10px; min-height: 40px; }
+
