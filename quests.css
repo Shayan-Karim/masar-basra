@@ -1,7 +1,6 @@
 .q-cup { width: 20px; height: 20px; flex: 0 0 20px; color: var(--gold, #FFB800); }
 .q-item { border: 2px solid var(--green, #00C875) !important; box-shadow: inset 0 0 0 1px var(--gold, #FFB800); }
 .q-pill { font-style: normal; font-size: .75rem; font-weight: 700; color: #fff; background: #059669; border: 1px solid var(--gold, #FFB800); border-radius: 99px; padding: 3px 10px; white-space: nowrap; }
-.q-live { width: 10px; height: 10px; border-radius: 50%; background: var(--green, #00C875); }
 .q-hero, .q-modal-top { background: #0F172A; color: #fff; }
 .q-hero { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 18px; border-radius: 16px; margin-bottom: 12px; }
 .q-hero h3 { margin: 0; } .q-hero p { color: #CBD5E1; margin: 6px 0 10px; }
@@ -42,3 +41,20 @@
 .qa-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .qa-grid .input { width: 100%; box-sizing: border-box; }
 .qa-item { border-top: 1px solid var(--line, #E2E8F0); padding: 12px 0; }
+
+/* أوائل الأسبوع */
+.q-me { background: #0F172A; color: #fff; border: 2px solid var(--gold, #FFB800); border-radius: 16px; padding: 16px; margin-bottom: 12px; }
+.q-me p { margin: 10px 0 0; color: #6EE7B7; font-weight: 700; }
+.q-rank { font-size: 1.8rem; color: var(--gold, #FFB800); }
+.q-prizes, .q-list { list-style: none; padding: 0; margin: 10px 0; }
+.q-prizes li { margin: 6px 0; }
+.q-list li { display: flex; align-items: center; gap: 10px; padding: 9px 8px; border-top: 1px solid var(--line, #E2E8F0); }
+.q-list i { width: 28px; text-align: center; font-style: normal; font-weight: 900; }
+.q-list span { flex: 1; min-width: 0; font-weight: 700; }
+.q-list small { display: block; font-weight: 400; opacity: .7; }
+.q-list em { font-style: normal; font-size: .72rem; background: #059669; color: #fff; border-radius: 99px; padding: 1px 8px; }
+.q-list b { font-size: .82rem; white-space: nowrap; color: #059669; }
+.q-list li.me { background: #ECFDF5; color: #064E3B; border-radius: 10px; }
+.night-driving-mode .q-list li { border-color: #24324D; }
+.night-driving-mode .q-list li.me { background: #062E24; color: #D1FAE5; }
+.night-driving-mode .q-list b { color: #34D399; }
