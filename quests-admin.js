@@ -106,5 +106,116 @@
       toast('تعذر تحميل التحديات: ' + err.message, 'error');
     }
   }
-  window.loadQuestsAdmin = load;
+
+  const daily = document.createElement('div');
+  daily.append(...box.childNodes);
+  box.innerHTML = `<div class="tabs"><button type="button" class="tab active" data-qsub="daily">تحدي اليوم</button><button type="button" class="tab" data-qsub="board">أوائل الأسبوع 🏆</button></div>`;
+  const field = (name, label, step, min) => `<label class="field">${label}<input class="input" name="${name}" type="number" min="${min}" step="${step}" required></label>`;
+  const panel = document.createElement('div');
+  panel.className = 'hidden';
+  panel.innerHTML = `<form class="card" id="wlForm"><h3>إعدادات أوائل الأسبوع</h3>
+      <label class="set-row">تفعيل المسابقة الأسبوعية<input type="checkbox" class="switch" name="active"></label>
+      <div class="qa-grid">${field('p1', 'المركز الأول (د.ع)', 1, 0)}${field('p2', 'المركز الثاني', 1, 0)}${field('p3', 'المركز الثالث', 1, 0)}${field('p4', 'كل مركز من 4 إلى 10', 1, 0)}</div>
+      <p><strong id="wlBudget"></strong></p><h4>شروط منع التلاعب</h4>
+      <div class="qa-grid">${field('trips', 'الحد الأدنى للتأهل (رحلات/أسبوع)', 1, 1)}${field('dist', 'أقل مسافة للرحلة (كم)', 0.1, 0)}${field('cap', 'تكرار نفس الزبون (يومياً)', 1, 1)}</div>
+      <button class="btn btn-primary btn-block" disabled>حفظ إعدادات أوائل الأسبوع</button></form>
+    <div class="card"><h3>جوائز الأسبوع الماضي المنتهي</h3><div id="wlPrev"></div></div>
+    <div class="card"><h3>الترتيب المباشر للأسبوع الحالي</h3><button type="button" class="btn" id="wlRefresh">تحديث</button><div id="wlLive"></div></div>`;
+  box.append(daily, panel);
+  box.querySelectorAll('[data-qsub]').forEach((b) => {
+    b.onclick = () => {
+      box.querySelectorAll('[data-qsub]').forEach((x) => x.classList.toggle('active', x === b));
+      daily.classList.toggle('hidden', b.dataset.qsub !== 'daily');
+      panel.classList.toggle('hidden', b.dataset.qsub !== 'board');
+      if (b.dataset.qsub === 'board') { loadConfig(); loadWeeks(); }
+    };
+  });
+
+  const wl = document.getElementById('wlForm');
+  const w = wl.elements;
+  const save = wl.querySelector('button');
+  const el = (id) => document.getElementById(id);
+  const budget = () => {
+    el('wlBudget').textContent = 'سقف الميزانية الأسبوعية: ' +
+      formatIQD(Number(w.p1.value) + Number(w.p2.value) + Number(w.p3.value) + 7 * Number(w.p4.value));
+  };
+  wl.oninput = budget;
+
+  async function loadConfig() {
+    const { data, error } = await db.from('weekly_leaderboard_config').select('*').eq('id', 1).single();
+    if (error) return toast('تعذر تحميل الإعدادات: ' + error.message, 'error');
+    w.active.checked = data.is_active;
+    [1, 2, 3, 4].forEach((r) => { w['p' + r].value = data.prizes[r] || 0; });
+    w.trips.value = data.min_trips_to_qualify;
+    w.dist.value = data.min_distance_km;
+    w.cap.value = data.max_same_customer_per_day;
+    save.disabled = false;
+    budget();
+  }
+
+  wl.onsubmit = async (e) => {
+    e.preventDefault();
+    const prizes = {};
+    for (let r = 1; r <= 10; r++) prizes[r] = Number(w['p' + Math.min(r, 4)].value);
+    save.disabled = true;
+    const { data, error } = await db.from('weekly_leaderboard_config').update({
+      is_active: w.active.checked, city: APP.city, prizes, min_trips_to_qualify: Number(w.trips.value),
+      min_distance_km: Number(w.dist.value), max_same_customer_per_day: Number(w.cap.value),
+      updated_at: new Date().toISOString()
+    }).eq('id', 1).select();
+    save.disabled = false;
+    if (error || !data.length) return toast('ما انحفظت الإعدادات', 'error');
+    toast('انحفظت إعدادات أوائل الأسبوع', 'success');
+    loadWeeks();
+  };
+
+  const winnersHtml = (list) => list.map((x) => `<div class="qa-item"><strong>${x.rank}. ${esc(x.display_name)}</strong>
+    <span class="ltr">${esc(x.phone || '')}</span><br>${x.trips} رحلة · ${x.qualified ? 'مؤهل' : 'دون الحد'} · ${formatIQD(x.prize_iqd)}</div>`).join('') || '<p class="muted">ماكو رحلات مؤهلة.</p>';
+
+  async function loadWeeks() {
+    const prevBox = el('wlPrev');
+    try {
+      const [cur, prev] = await Promise.all([0, -1].map((o) => db.rpc('get_weekly_leaderboard', { p_week_offset: o })));
+      if (cur.error || prev.error) throw cur.error || prev.error;
+      el('wlLive').innerHTML = winnersHtml(cur.data.top10);
+      const d = prev.data;
+      let winners, totalIqd;
+      if (d.is_paid) {
+        // المصروف يُقرأ من سجل الصرف، لأن إعادة الحساب قد تختلف
+        const res = await db.from('weekly_leaderboard_payouts').select('*').eq('week_key', d.week_key).order('rank');
+        if (res.error) throw res.error;
+        const ids = res.data.map((x) => x.driver_id);
+        const people = await db.from('profiles').select('id,full_name,phone').in('id', ids);
+        winners = res.data.map((x) => {
+          const p = (people.data || []).find((y) => y.id === x.driver_id) || {};
+          return { rank: x.rank, trips: x.qualified_trips, prize_iqd: x.reward_iqd, qualified: true, display_name: p.full_name || 'كابتن', phone: p.phone };
+        });
+      } else {
+        winners = d.top10.filter((x) => x.prize_iqd > 0);
+      }
+      totalIqd = winners.reduce((s, x) => s + x.prize_iqd, 0);
+      const early = d.week_key < d.config.starts_on;
+      prevBox.innerHTML = `<p class="muted">أسبوع ${d.week_key}</p>${winnersHtml(winners)}<p><strong>الإجمالي: ${formatIQD(totalIqd)}</strong></p>` +
+        (d.is_paid ? '<span class="badge ok">تم الصرف ✓</span>'
+          : early ? '<p class="muted">هذا الأسبوع قبل بدء المسابقة، ما ينصرف.</p>'
+          : `<button type="button" class="btn btn-primary btn-block" ${winners.length ? '' : 'disabled'}>اعتماد وصرف جوائز الأسبوع الماضي للمحافظ</button>`);
+      const pay = prevBox.querySelector('button');
+      if (pay) pay.onclick = async () => {
+        if (!confirm(`صرف ${formatIQD(totalIqd)} إلى ${winners.length} فائز؟`)) return;
+        pay.disabled = true;
+        const res = await db.rpc('payout_previous_week_leaderboard');
+        if (res.error) toast('ما تم الصرف: ' + res.error.message, 'error');
+        else toast(`${res.data.message}: ${res.data.paid_count} فائز، ${formatIQD(res.data.total_iqd)}`, res.data.paid_count ? 'success' : 'error');
+        loadWeeks();
+      };
+    } catch (err) {
+      prevBox.innerHTML = '';
+      toast('تعذر تحميل الترتيب: ' + err.message, 'error');
+    }
+  }
+  el('wlRefresh').onclick = loadWeeks;
+  window.loadQuestsAdmin = () => {
+    load();
+    if (!panel.classList.contains('hidden')) loadWeeks();
+  };
 })();
