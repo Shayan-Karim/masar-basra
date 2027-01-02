@@ -28,6 +28,9 @@
   let sortedFrom = null, shownOrder = '', orderChangedAt = 0, acceptingId = null;
   let tierTitles = { ...TIER_FALLBACK };
   let nidRevealed = false, reportPeriod = 'day', selfieUrlCache = '';
+  let camStream = null, camMode = 'selfie';
+  let kycSelfieBlob = null, kycIdBlob = null;
+  let kycSelfiePreviewUrl = '', kycIdPreviewUrl = '';
   const RESORT_METERS = 50;
   const MAX_SHOWN = 10;
   let renderedKey = '';
@@ -76,6 +79,15 @@
 
   function tierLabel(code) {
     return tierTitles[code] || code || '-';
+  }
+
+  function kycStatus() {
+    if (!driverPrivate) return 'unsubmitted';
+    return driverPrivate.kyc_status || 'unsubmitted';
+  }
+
+  function isFullyVerified() {
+    return Boolean(driver && driver.is_verified === true && kycStatus() === 'approved');
   }
 
   /* ---------- المسافات ---------- */
@@ -150,7 +162,7 @@
     });
   }
 
-  /* ---------- ضغط ورفع وعرض صورة الكابتن ---------- */
+  /* ---------- عرض الصورة الشخصية + نظام الكاميرا المباشرة للتوثيق ---------- */
   function setAvatarSrc(url) {
     [
       ['profSelfie', 'profSelfieFallback'],
@@ -176,78 +188,186 @@
     });
   }
 
-  function compressImage(file, maxSize = 512, quality = 0.82) {
-    return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => {
-        URL.revokeObjectURL(url);
-        const side = Math.min(img.width, img.height);
-        const sx = (img.width - side) / 2;
-        const sy = (img.height - side) / 2;
-        const out = Math.min(maxSize, side);
-        const canvas = document.createElement('canvas');
-        canvas.width = out;
-        canvas.height = out;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, sx, sy, side, side, 0, 0, out, out);
-        canvas.toBlob((blob) => {
-          if (blob) resolve(blob);
-          else reject(new Error('تعذر ضغط الصورة'));
-        }, 'image/jpeg', quality);
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        reject(new Error('صيغة الصورة غير مدعومة'));
-      };
-      img.src = url;
-    });
+  function stopCamera() {
+    if (camStream) {
+      camStream.getTracks().forEach((t) => t.stop());
+      camStream = null;
+    }
+    if ($('camVideo')) $('camVideo').srcObject = null;
+    if ($('camModal')) $('camModal').classList.add('hidden');
   }
 
-  async function uploadSelfieFile(file, opts = {}) {
-    if (!file || !user) return null;
-    let payload = file;
-    let contentType = 'image/jpeg';
+  async function openCamera(mode) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return toast('متصفحك لا يدعم الكاميرا المباشرة، استخدم Chrome الحديث', 'error');
+    }
+    camMode = mode;
+    const isSelfie = mode === 'selfie';
+    $('camTitle').textContent = isSelfie ? 'التقط صورة شخصية مباشرة' : 'صوّر البطاقة الوطنية مباشرة';
+    $('camTip').textContent = isSelfie
+      ? 'ضع وجهك داخل الإطار البيضوي بإضاءة واضحة ثم اضغط الالتقاط'
+      : 'ضع الوجه الأمامي للبطاقة الوطنية داخل الإطار المستطيل بوضوح';
+    $('camGuide').className = 'cam-guide ' + (isSelfie ? 'oval' : 'card-rect');
+    $('camVideo').classList.toggle('mirror', isSelfie);
+    $('camModal').classList.remove('hidden');
+    $('camSnap').disabled = true;
+
     try {
-      payload = await compressImage(file, 512, 0.82);
+      camStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: isSelfie ? 'user' : { ideal: 'environment' },
+          width: { ideal: 1280 },
+          height: { ideal: 960 }
+        }
+      });
+      $('camVideo').srcObject = camStream;
+      await $('camVideo').play();
+      $('camSnap').disabled = false;
     } catch (err) {
-      if (file.size > 5 * 1024 * 1024) {
-        toast('حجم الصورة كبير جداً، اختر صورة أصغر', 'error');
-        return null;
-      }
-      contentType = file.type || 'image/jpeg';
+      stopCamera();
+      toast('يجب السماح بصلاحية الكاميرا لإكمال التوثيق الإجباري', 'error');
     }
-
-    const path = `${user.id}/selfie.jpg`;
-    const up = await db.storage.from('driver-selfies').upload(path, payload, {
-      upsert: true,
-      contentType,
-      cacheControl: '3600'
-    });
-    if (up.error) {
-      toast('فشل رفع الصورة: ' + up.error.message, 'error');
-      return null;
-    }
-
-    const priv = await db.from('driver_private').upsert(
-      { user_id: user.id, selfie_path: path },
-      { onConflict: 'user_id' }
-    ).select().maybeSingle();
-
-    if (priv.error) {
-      toast('رُفعت الصورة لكن تعذر ربطها بالحساب: ' + priv.error.message, 'error');
-      return null;
-    }
-
-    driverPrivate = priv.data || { ...(driverPrivate || {}), selfie_path: path };
-    if (selfieUrlCache && selfieUrlCache.startsWith('blob:')) {
-      URL.revokeObjectURL(selfieUrlCache);
-    }
-    selfieUrlCache = URL.createObjectURL(payload);
-    setAvatarSrc(selfieUrlCache);
-    if (!opts.silentSuccess) toast('تم تحديث صورتك بنجاح', 'success');
-    return path;
   }
+
+  function snapFromVideo() {
+    const video = $('camVideo');
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+    $('camSnap').disabled = true;
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+
+    if (camMode === 'selfie') {
+      const side = Math.min(vw, vh);
+      const sx = (vw - side) / 2;
+      const sy = (vh - side) / 2;
+      const out = Math.min(640, side);
+      canvas.width = out;
+      canvas.height = out;
+      ctx.drawImage(video, sx, sy, side, side, 0, 0, out, out);
+    } else {
+      const scale = Math.min(1, 1280 / Math.max(vw, vh));
+      canvas.width = Math.round(vw * scale);
+      canvas.height = Math.round(vh * scale);
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    }
+
+    canvas.toBlob((blob) => {
+      stopCamera();
+      if (!blob) return toast('تعذر التقاط الصورة، حاول مرة ثانية', 'error');
+
+      if (camMode === 'selfie') {
+        kycSelfieBlob = blob;
+        if (kycSelfiePreviewUrl) URL.revokeObjectURL(kycSelfiePreviewUrl);
+        kycSelfiePreviewUrl = URL.createObjectURL(blob);
+        $('kycSelfiePreview').src = kycSelfiePreviewUrl;
+        $('kycSelfiePreview').classList.remove('hidden');
+        $('kycSelfiePlaceholder').classList.add('hidden');
+        $('kycSelfieBadge').textContent = 'تم الالتقاط ✓';
+        $('kycSelfieBadge').classList.remove('wait');
+        $('captureSelfieBtn').textContent = 'إعادة التقاط السيلفي';
+      } else {
+        kycIdBlob = blob;
+        if (kycIdPreviewUrl) URL.revokeObjectURL(kycIdPreviewUrl);
+        kycIdPreviewUrl = URL.createObjectURL(blob);
+        $('kycIdPreview').src = kycIdPreviewUrl;
+        $('kycIdPreview').classList.remove('hidden');
+        $('kycIdPlaceholder').classList.add('hidden');
+        $('kycIdBadge').textContent = 'تم التصوير ✓';
+        $('kycIdBadge').classList.remove('wait');
+        $('captureIdBtn').textContent = 'إعادة تصوير البطاقة الوطنية';
+      }
+    }, 'image/jpeg', 0.85);
+  }
+
+  function openKycScreen() {
+    const st = kycStatus();
+    if (st === 'pending' || st === 'approved') {
+      return toast(st === 'approved' ? 'حسابك موثّق ومقفول ضد التعديل.' : 'طلبك قيد المراجعة حالياً.');
+    }
+    if (driverPrivate && driverPrivate.national_id && $('kycNationalId')) {
+      $('kycNationalId').value = driverPrivate.national_id;
+    }
+    $('kycScreen').classList.remove('hidden');
+  }
+
+  function closeKycScreen() {
+    stopCamera();
+    if ($('kycScreen')) $('kycScreen').classList.add('hidden');
+  }
+
+  on('captureSelfieBtn', 'click', () => openCamera('selfie'));
+  on('captureIdBtn', 'click', () => openCamera('id_card'));
+  on('camCancel', 'click', stopCamera);
+  on('camSnap', 'click', snapFromVideo);
+  on('kycClose', 'click', closeKycScreen);
+  on('mainKycBtn', 'click', openKycScreen);
+  on('profKycBtn', 'click', openKycScreen);
+
+  on('kycForm', 'submit', async (e) => {
+    e.preventDefault();
+    const nid = M.toEnglishDigits($('kycNationalId').value.trim()).replace(/\s+/g, '');
+    if (!/^\d{12}$/.test(nid)) {
+      return toast('رقم البطاقة الوطنية يجب أن يتكون من 12 رقماً بالضبط', 'error');
+    }
+    if (!kycSelfieBlob) {
+      return toast('يجب التقاط صورتك الشخصية المباشرة أولاً', 'error');
+    }
+    if (!kycIdBlob) {
+      return toast('يجب تصوير البطاقة الوطنية مباشرة أولاً', 'error');
+    }
+
+    $('kycSubmitBtn').disabled = true;
+    $('kycSubmitBtn').textContent = 'جاري رفع ملفات التوثيق...';
+
+    try {
+      const selfiePath = `${user.id}/selfie.jpg`;
+      const idCardPath = `${user.id}/id_card.jpg`;
+
+      const [upSelfie, upId] = await Promise.all([
+        db.storage.from('driver-selfies').upload(selfiePath, kycSelfieBlob, {
+          upsert: true,
+          contentType: 'image/jpeg',
+          cacheControl: '3600'
+        }),
+        db.storage.from('driver-selfies').upload(idCardPath, kycIdBlob, {
+          upsert: true,
+          contentType: 'image/jpeg',
+          cacheControl: '3600'
+        })
+      ]);
+
+      if (upSelfie.error) throw new Error('فشل رفع السيلفي: ' + upSelfie.error.message);
+      if (upId.error) throw new Error('فشل رفع صورة البطاقة: ' + upId.error.message);
+
+      const { data, error } = await db.from('driver_private').upsert({
+        user_id: user.id,
+        national_id: nid,
+        selfie_path: selfiePath,
+        id_card_path: idCardPath,
+        kyc_status: 'pending'
+      }, { onConflict: 'user_id' }).select().single();
+
+      if (error) throw new Error(error.message);
+
+      driverPrivate = data;
+      if (selfieUrlCache && selfieUrlCache.startsWith('blob:')) URL.revokeObjectURL(selfieUrlCache);
+      selfieUrlCache = URL.createObjectURL(kycSelfieBlob);
+      setAvatarSrc(selfieUrlCache);
+
+      toast('تم إرسال التوثيق بنجاح، بانتظار مطابقة الإدارة', 'success');
+      closeKycScreen();
+      renderDriver();
+    } catch (err) {
+      toast(err.message || 'تعذر إرسال التوثيق، حاول مرة ثانية', 'error');
+    } finally {
+      $('kycSubmitBtn').disabled = false;
+      $('kycSubmitBtn').textContent = 'إرسال للمطابقة والتوثيق';
+    }
+  });
 
   async function loadDriverPrivate() {
     if (!user || loadingPrivate) return;
@@ -256,7 +376,7 @@
       const { data, error } = await db.from('driver_private').select('*').eq('user_id', user.id).maybeSingle();
       if (error) return;
       driverPrivate = data;
-      renderNationalId();
+      renderDriver();
       if (data && data.selfie_path && !selfieUrlCache) {
         const signed = await db.storage.from('driver-selfies').createSignedUrl(data.selfie_path, 3600);
         if (!signed.error && signed.data && signed.data.signedUrl) {
@@ -318,19 +438,6 @@
     if (e.target === $('settingsOverlay')) closeSettings();
   });
 
-  on('profPhotoBtn', 'click', () => {
-    if ($('profPhotoInput')) $('profPhotoInput').click();
-  });
-
-  on('profPhotoInput', 'change', async (e) => {
-    const file = e.target.files && e.target.files[0];
-    e.target.value = '';
-    if (!file) return;
-    if ($('profPhotoBtn')) $('profPhotoBtn').disabled = true;
-    await uploadSelfieFile(file);
-    if ($('profPhotoBtn')) $('profPhotoBtn').disabled = false;
-  });
-
   on('nidToggle', 'click', () => {
     nidRevealed = !nidRevealed;
     renderNationalId();
@@ -349,6 +456,8 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if ($('camModal') && !$('camModal').classList.contains('hidden')) return stopCamera();
+    if ($('kycScreen') && !$('kycScreen').classList.contains('hidden')) return closeKycScreen();
     if ($('settingsOverlay') && !$('settingsOverlay').classList.contains('hidden')) return closeSettings();
     if ($('reportScreen') && !$('reportScreen').classList.contains('hidden')) return closeReport();
     if ($('profileScreen') && !$('profileScreen').classList.contains('hidden')) closeProfile();
@@ -450,39 +559,16 @@
       is_verified: false,
       is_online: false
     };
-    const rawNid = $('carNationalId') ? M.toEnglishDigits($('carNationalId').value.trim()).replace(/\s+/g, '') : '';
-    const selfieFile = $('carSelfie') && $('carSelfie').files ? $('carSelfie').files[0] : null;
-
     if (!row.vehicle_model || !row.vehicle_color || !row.plate_number || !row.vehicle_tier) {
       return toast('أكمل كل الحقول المطلوبة', 'error');
     }
-    if (rawNid && !/^\d{8,16}$/.test(rawNid)) {
-      return toast('رقم الهوية يجب أن يكون أرقاماً فقط (عادةً 12 رقماً)', 'error');
-    }
-
     $('carBtn').disabled = true;
     const { data, error } = await db.from('drivers').insert(row).select().single();
-    if (error) {
-      $('carBtn').disabled = false;
-      return toast('ما انحفظت البيانات: ' + error.message, 'error');
-    }
-    driver = data;
-
-    if (rawNid) {
-      const priv = await db.from('driver_private').upsert(
-        { user_id: user.id, national_id: rawNid },
-        { onConflict: 'user_id' }
-      ).select().maybeSingle();
-      if (priv.error) toast('تعذر حفظ رقم الهوية: ' + priv.error.message, 'error');
-      else if (priv.data) driverPrivate = priv.data;
-    }
-
-    if (selfieFile) {
-      await uploadSelfieFile(selfieFile, { silentSuccess: true });
-    }
-
     $('carBtn').disabled = false;
+    if (error) return toast('ما انحفظت البيانات: ' + error.message, 'error');
+    driver = data;
     await openApp();
+    openKycScreen();
   });
 
   async function openApp() {
@@ -492,19 +578,20 @@
       L.tileLayer(APP.tileUrl, { attribution: APP.tileAttribution, maxZoom: 19 }).addTo(map);
     }
     setTimeout(() => map && map.invalidateSize(), 100);
+    await loadDriverPrivate();
     renderDriver();
     if (!channel) {
       channel = db.channel('driver-' + user.id)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'rides' }, scheduleReload)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers', filter: 'user_id=eq.' + user.id }, scheduleReload)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_private', filter: 'user_id=eq.' + user.id }, loadDriverPrivate)
         .subscribe();
     }
     if (!pollTimer) pollTimer = setInterval(reload, 10000);
     if (!locTimer) locTimer = setInterval(sendLocation, APP.locationIntervalMs);
     await reload();
-    loadDriverPrivate();
     loadEarnings();
-    if (driver.is_online) startGps();
+    if (driver.is_online && isFullyVerified()) startGps();
   }
 
   function scheduleReload() {
@@ -512,7 +599,69 @@
     reloadTimer = setTimeout(reload, 500);
   }
 
-  /* ---------- بيانات الكابتن والملف الشخصي ---------- */
+  /* ---------- عرض حالة التوثيق وملف الكابتن ---------- */
+  function renderKycBanners() {
+    const st = kycStatus();
+    const reason = driverPrivate && driverPrivate.kyc_reject_reason ? driverPrivate.kyc_reject_reason : '';
+
+    const configs = {
+      unsubmitted: {
+        cls: 'kyc-banner',
+        title: 'التوثيق الإجباري غير مكتمل',
+        desc: 'التقط صورتك الشخصية وصورة البطاقة الوطنية بالكاميرا المباشرة لتفعيل استقبال الطلبات.',
+        showBtn: true,
+        btnText: 'ابدأ التوثيق بالكاميرا الآن',
+        showMain: true,
+        showProf: true
+      },
+      pending: {
+        cls: 'kyc-banner pending',
+        title: 'طلب التوثيق قيد المطابقة',
+        desc: 'تم استلام صورتك الشخصية والبطاقة الوطنية وقفلها مؤقتاً. الإدارة تطابق البيانات الآن.',
+        showBtn: false,
+        btnText: '',
+        showMain: true,
+        showProf: true
+      },
+      rejected: {
+        cls: 'kyc-banner rejected',
+        title: 'تم رفض التوثيق — أعد التصوير',
+        desc: reason ? ('سبب الرفض: ' + reason) : 'الصورة أو البطاقة غير واضحة أو غير مطابقة، أعد الالتقاط بإضاءة جيدة.',
+        showBtn: true,
+        btnText: 'إعادة التوثيق بالكاميرا',
+        showMain: true,
+        showProf: true
+      },
+      approved: {
+        cls: 'kyc-banner approved',
+        title: 'الهوية والصورة موثّقة ومقفولة ✓',
+        desc: 'تمت مطابقة صورتك مع البطاقة الوطنية ولا يمكن تعديلها لمنع التلاعب.',
+        showBtn: false,
+        btnText: '',
+        showMain: false,
+        showProf: true
+      }
+    };
+
+    const cfg = configs[st] || configs.unsubmitted;
+
+    if ($('mainKycBanner')) {
+      $('mainKycBanner').className = cfg.cls + (cfg.showMain ? '' : ' hidden');
+      $('mainKycTitle').textContent = cfg.title;
+      $('mainKycDesc').textContent = cfg.desc;
+      $('mainKycBtn').classList.toggle('hidden', !cfg.showBtn);
+      $('mainKycBtn').textContent = cfg.btnText;
+    }
+
+    if ($('profKycBanner')) {
+      $('profKycBanner').className = cfg.cls + (cfg.showProf ? '' : ' hidden');
+      $('profKycTitle').textContent = cfg.title;
+      $('profKycDesc').textContent = cfg.desc;
+      $('profKycBtn').classList.toggle('hidden', !cfg.showBtn);
+      $('profKycBtn').textContent = cfg.btnText;
+    }
+  }
+
   function renderNationalId() {
     const nid = driverPrivate && driverPrivate.national_id ? driverPrivate.national_id : '';
     const toggle = $('nidToggle');
@@ -526,14 +675,16 @@
 
   function renderProfile() {
     if (!driver) return;
-    const verified = driver.is_verified === true;
+    const verified = isFullyVerified();
     const online = driver.is_online === true;
+    const st = kycStatus();
 
     if (profile) {
       if ($('profName')) $('profName').textContent = profile.full_name || 'كابتن';
       if ($('profPhone')) $('profPhone').textContent = profile.phone || '';
     }
     renderNationalId();
+    renderKycBanners();
 
     const ratingVal = Number(driver.rating_avg ?? driver.rating ?? 0);
     if ($('profRating')) {
@@ -554,7 +705,13 @@
     if ($('plateNumber')) $('plateNumber').textContent = driver.plate_number || '-';
 
     if ($('docsStatus')) {
-      $('docsStatus').textContent = verified ? 'موثّق' : 'بانتظار المراجعة';
+      const labels = {
+        approved: 'موثّق (مطابقة مكتملة)',
+        pending: 'قيد مطابقة الإدارة',
+        rejected: 'مرفوض — أعد التوثيق',
+        unsubmitted: 'غير موثّق'
+      };
+      $('docsStatus').textContent = verified ? labels.approved : (labels[st] || 'بانتظار المراجعة');
       $('docsStatus').classList.toggle('wait', !verified);
     }
 
@@ -563,16 +720,22 @@
   }
 
   function renderDriver() {
-    const verified = driver.is_verified === true;
-    const online = driver.is_online === true;
-    $('verifyText').textContent = verified ? 'موثّق' : 'بانتظار التوثيق';
+    if (!driver) return;
+    const verified = isFullyVerified();
+    const online = driver.is_online === true && verified;
+    const st = kycStatus();
+
+    const topLabel = verified ? 'موثّق' : (st === 'pending' ? 'قيد المطابقة' : 'يلزم التوثيق');
+    $('verifyText').textContent = topLabel;
     $('verifyBadge').classList.toggle('wait', !verified);
     $('avatarBtn').classList.toggle('online', online);
     $('avatarBtn').setAttribute('aria-label', online ? 'حسابي، متصل' : 'حسابي، غير متصل');
     $('onlineBtn').disabled = !verified;
     $('onlineBtn').textContent = online ? 'متصل، اضغط للتوقف' : 'ابدأ استقبال الطلبات';
     $('onlineBtn').className = 'btn btn-block ' + (online ? 'btn-danger' : 'btn-primary');
-    $('onlineHint').textContent = online ? 'خلّي التطبيق مفتوح والشاشة شغّالة حتى يوصل موقعك.' : '';
+    $('onlineHint').textContent = online
+      ? 'خلّي التطبيق مفتوح والشاشة شغّالة حتى يوصل موقعك.'
+      : (!verified ? 'أكمل التوثيق الإجباري وانتظر موافقة الإدارة لبدء استقبال الطلبات.' : '');
     renderProfile();
   }
 
@@ -648,6 +811,10 @@
   }
 
   async function setOnline(value) {
+    if (value && !isFullyVerified()) {
+      toast('أكمل توثيق الهوية والسيلفي أولاً', 'error');
+      return false;
+    }
     const { data, error } = await db.from('drivers')
       .update({ is_online: value, updated_at: new Date().toISOString() })
       .eq('user_id', user.id).select().single();
@@ -684,7 +851,7 @@
       if (current.error) return;
       await setRide(current.data);
       openRides = [];
-      if (!ride && driver.is_online && driver.is_verified) {
+      if (!ride && driver.is_online && isFullyVerified()) {
         const res = await db.from('rides').select('*').eq('status', 'requested').is('driver_id', null)
           .eq('city', APP.city).eq('tier_code', driver.vehicle_tier).order('created_at', { ascending: false }).limit(100);
         if (res.error) toast('تعذر تحميل الطلبات: ' + res.error.message, 'error');
@@ -723,7 +890,7 @@
       ? `أقرب ${list.length} من ${openRides.length} طلب`
       : `عدد الطلبات: ${list.length}`;
 
-    const key = JSON.stringify([acceptingId, Boolean(ride), driver.is_online, openRides.length,
+    const key = JSON.stringify([acceptingId, Boolean(ride), driver.is_online, isFullyVerified(), openRides.length,
       list.map((r) => [r.id, distanceLabel(from, distanceToPickup(from, r))])]);
     if (key === renderedKey) return;
     renderedKey = key;
@@ -770,7 +937,9 @@
       };
       box.appendChild(card);
     });
-    if (!list.length && !ride) box.textContent = driver.is_online ? 'ماكو طلبات هسه، ننتظر...' : 'أنت غير متصل.';
+    if (!list.length && !ride) {
+      box.textContent = (driver.is_online && isFullyVerified()) ? 'ماكو طلبات هسه، ننتظر...' : 'أنت غير متصل.';
+    }
   }
 
   async function acceptRide(id) {
@@ -902,7 +1071,7 @@
 
   function startOfIraqiWeek(d) {
     const base = startOfDay(d);
-    const offset = (base.getDay() + 1) % 7; // السبت = 0
+    const offset = (base.getDay() + 1) % 7;
     base.setDate(base.getDate() - offset);
     return base;
   }
@@ -1069,6 +1238,7 @@
   async function doLogout() {
     if (ride) return toast('أنهِ الرحلة قبل تسجيل الخروج', 'error');
     if (driver && driver.is_online && !(await setOnline(false))) return;
+    closeKycScreen();
     closeReport();
     closeProfile();
     closeSettings();
