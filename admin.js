@@ -5,7 +5,7 @@
   const $ = (id) => document.getElementById(id);
   const ACTIVE = ['requested', 'accepted', 'arrived', 'in_progress'];
   let view = 'stats', map, layer, timer;
-  let seenSos = null;
+  let seenSos = null, adminId = null, testRules = [];
 
   if (!db) {
     toast('أضف رابط ومفتاح Supabase في ملف config.js', 'error');
@@ -32,6 +32,7 @@
       await db.auth.signOut();
       return toast('هذا الحساب ليس حساب إدارة', 'error');
     }
+    adminId = user.id;
     $('authScreen').classList.add('hidden');
     $('appScreen').classList.remove('hidden');
     db.channel('admin-live')
@@ -50,13 +51,13 @@
   }
 
   function refresh() {
-    return { stats: loadStats, drivers: loadDrivers, live: loadLive, pricing: loadPricing, sos: loadSos }[view]();
+    return { stats: loadStats, drivers: loadDrivers, live: loadLive, pricing: loadPricing, sos: loadSos, test: loadTest }[view]();
   }
 
   document.querySelectorAll('[data-view]').forEach((b) => b.onclick = async () => {
     view = b.dataset.view;
     document.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('active', x === b));
-    ['stats', 'drivers', 'live', 'pricing', 'sos'].forEach((v) => $(v + 'View').classList.toggle('hidden', v !== view));
+    ['stats', 'drivers', 'live', 'pricing', 'sos', 'test'].forEach((v) => $(v + 'View').classList.toggle('hidden', v !== view));
     await refresh();
   });
 
@@ -265,6 +266,118 @@
       box.appendChild(card);
     });
   }
+
+  /* ---------- اختبار التطبيق: رحلات وهمية ---------- */
+  const TEST_TAG = '[تجريبي]';
+  // إحداثيات تقريبية لمناطق البصرة
+  const PLACES = [
+    ['العشار', 30.5186, 47.8397], ['الجزائر', 30.5070, 47.8250],
+    ['المعقل', 30.5560, 47.8030], ['القبلة', 30.4830, 47.7720],
+    ['باب الزبير', 30.5040, 47.8120], ['الطويسة', 30.5060, 47.8350],
+    ['البراضعية', 30.4970, 47.8440], ['حي الحسين', 30.5010, 47.7580],
+    ['دور الضباط', 30.4960, 47.7960], ['الجمهورية', 30.5020, 47.7900],
+    ['الجنينة', 30.5290, 47.8080], ['التنومة', 30.5230, 47.8720]
+  ];
+
+  async function loadTest() {
+    const { data, error } = await db.from('pricing_rules').select('*')
+      .eq('city', APP.city).eq('is_active', true).order('base_fare_iqd');
+    if (error) return fail(error);
+    testRules = data;
+    const selected = $('testTier').value;
+    $('testTier').innerHTML = data.map((r) => `<option value="${escapeHtml(r.tier_code)}">${escapeHtml(r.title_ar)}</option>`).join('');
+    if (data.some((r) => r.tier_code === selected)) $('testTier').value = selected;
+    $('createTest').disabled = !data.length;
+  }
+
+  function shuffle(list) {
+    const copy = [...list];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const k = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[k]] = [copy[k], copy[i]];
+    }
+    return copy;
+  }
+
+  // إزاحة صغيرة (بحدود 200 متر) حتى لا تتطابق النقاط
+  function near([name, lat, lng]) {
+    const jitter = () => (Math.random() - 0.5) * 0.004;
+    return { name, lat: +(lat + jitter()).toFixed(6), lng: +(lng + jitter()).toFixed(6) };
+  }
+
+  // مسافة الطريق من OSRM، وإذا فشل: تقدير من الخط المستقيم
+  async function estimateTrip(a, b) {
+    try {
+      const res = await fetch(`${APP.osrmUrl}/${a.lng},${a.lat};${b.lng},${b.lat}?overview=false`);
+      const json = await res.json();
+      if (json.code === 'Ok') {
+        return { km: +(json.routes[0].distance / 1000).toFixed(2), min: Math.ceil(json.routes[0].duration / 60) };
+      }
+    } catch (err) {
+      console.warn('OSRM', err);
+    }
+    const rad = (d) => (d * Math.PI) / 180;
+    const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 +
+      Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+    const km = +(2 * 6371 * Math.asin(Math.sqrt(h)) * 1.3).toFixed(2);
+    return { km, min: Math.max(1, Math.ceil((km / 28) * 60)) };
+  }
+
+  function testBusy(busy) {
+    $('createTest').disabled = busy;
+    $('deleteTest').disabled = busy;
+  }
+
+  $('createTest').onclick = async () => {
+    const rule = testRules.find((r) => r.tier_code === $('testTier').value);
+    if (!rule) return toast('اختر فئة السيارة', 'error');
+    if (!confirm('راح تظهر 10 طلبات وهمية للكباتن المتصلين. نكمل؟')) return;
+    testBusy(true);
+    try {
+      const rows = [];
+      for (const [i, place] of shuffle(PLACES).slice(0, 10).entries()) {
+        $('testStatus').textContent = `دا نجهّز الطلب ${i + 1} من 10...`;
+        const from = near(place);
+        const to = near(shuffle(PLACES.filter((p) => p[0] !== place[0]))[0]);
+        const trip = await estimateTrip(from, to);
+        rows.push({
+          customer_id: adminId, driver_id: null, city: APP.city, tier_code: rule.tier_code,
+          pickup_lat: from.lat, pickup_lng: from.lng, pickup_address: `${TEST_TAG} ${from.name}، البصرة`,
+          dropoff_lat: to.lat, dropoff_lng: to.lng, dropoff_address: `${TEST_TAG} ${to.name}، البصرة`,
+          distance_km: trip.km, duration_min: trip.min,
+          estimated_fare_iqd: M.calcFare(rule, trip.km, trip.min),
+          payment_method: i % 2 ? 'wallet' : 'cash', status: 'requested'
+        });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+      const { error } = await db.from('rides').insert(rows);
+      if (error) throw error;
+      $('testStatus').textContent = 'انضافت 10 طلبات وهمية.';
+    } catch (error) {
+      $('testStatus').textContent = 'ما انضافت الطلبات: ' + error.message;
+    }
+    testBusy(false);
+  };
+
+  // الشرطان معاً: العلامة وأن صاحب الطلب هو المدير الحالي
+  function testRides(query) {
+    return query.eq('customer_id', adminId).like('pickup_address', TEST_TAG + '%');
+  }
+
+  $('deleteTest').onclick = async () => {
+    if (!confirm('حذف كل الطلبات الوهمية، ومنها المقبولة والمكتملة؟')) return;
+    testBusy(true);
+    const found = await testRides(db.from('rides').select('id'));
+    if (found.error) $('testStatus').textContent = 'تعذر البحث: ' + found.error.message;
+    else if (!found.data.length) $('testStatus').textContent = 'ماكو طلبات وهمية.';
+    else {
+      const res = await testRides(db.from('rides').delete()).select('id');
+      if (res.error) $('testStatus').textContent = 'ما انحذفت: ' + res.error.message;
+      else if (!res.data.length) $('testStatus').textContent = 'ما انحذف شي، شغّل SQL صلاحيات المدير.';
+      else $('testStatus').textContent = `انحذف ${res.data.length} طلب وهمي.`;
+    }
+    testBusy(false);
+  };
 
   $('logoutBtn').onclick = async () => {
     await db.auth.signOut();
