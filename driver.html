@@ -17,7 +17,7 @@
   </style>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
   <link href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" rel="stylesheet">
-  <link href="styles.css?v=8" rel="stylesheet">
+  <link href="styles.css?v=9" rel="stylesheet">
 </head>
 <body>
 
@@ -64,10 +64,24 @@
 </section>
 
 <main id="appScreen" class="app hidden">
-  <header class="topbar">
-    <span class="brand">مسار</span>
-    <span class="badge wait" id="verifyBadge"></span>
-    <button type="button" class="btn btn-ghost" id="logoutBtn">خروج</button>
+  <header class="cap-bar">
+    <button type="button" class="cap-btn cap-menu" id="menuBtn" aria-label="القائمة" aria-controls="drawer" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+    </button>
+    <div class="cap-center">
+      <button type="button" class="cap-avatar" id="avatarBtn" aria-label="حسابي، غير متصل" aria-controls="drawer">
+        <svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="20" fill="#BCC3CF"/><circle cx="20" cy="15" r="7" fill="#fff"/><path d="M7 35c2-8 7-11 13-11s11 3 13 11a20 20 0 0 1-26 0z" fill="#fff"/></svg>
+        <i class="cap-dot" aria-hidden="true"></i>
+      </button>
+      <span class="cap-verify wait" id="verifyBadge">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="currentColor"/><path d="M4.5 8.2l2.3 2.3 4.7-4.8" fill="none" stroke="#0F172A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span id="verifyText">بانتظار التوثيق</span>
+      </span>
+    </div>
+    <button type="button" class="cap-btn cap-settings" id="settingsBtn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M10.3 2h3.4l.5 2.6 1.6.7 2.2-1.5 2.4 2.4-1.5 2.2.7 1.6 2.4.5v3.4l-2.4.5-.7 1.6 1.5 2.2-2.4 2.4-2.2-1.5-1.6.7-.5 2.6h-3.4l-.5-2.6-1.6-.7-2.2 1.5L3.6 18l1.5-2.2-.7-1.6-2.4-.5v-3.4l2.4-.5.7-1.6L3.6 6 6 3.600l2.200 1.500 1.600-.700z"/></svg>
+      <span>إعدادات</span>
+    </button>
   </header>
   <div id="map" class="map"></div>
   <section class="sheet">
@@ -135,9 +149,46 @@
   </section>
 </main>
 
+<div class="drawer" id="drawer">
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <aside class="drawer-panel" role="dialog" aria-modal="true" aria-label="قائمة الكابتن">
+    <div class="drawer-head">
+      <span class="brand">مسار - الكابتن</span>
+      <button type="button" class="drawer-close" id="drawerClose" aria-label="إغلاق">×</button>
+    </div>
+    <div class="card">
+      <strong id="drawerName"></strong>
+      <p class="muted ltr" id="drawerPhone"></p>
+    </div>
+    <div class="card">
+      <dl>
+        <dt>السيارة</dt><dd id="drawerModel"></dd>
+        <dt>اللون</dt><dd id="drawerColor"></dd>
+        <dt>اللوحة</dt><dd id="drawerPlate"></dd>
+        <dt>الفئة</dt><dd id="drawerTier"></dd>
+      </dl>
+    </div>
+    <button type="button" class="btn btn-block" data-go="work">الطلبات</button>
+    <button type="button" class="btn btn-ghost btn-block" data-go="earn">الأرباح والسجل</button>
+    <button type="button" class="btn btn-danger btn-block drawer-logout" id="drawerLogout">تسجيل الخروج</button>
+  </aside>
+</div>
+
+<div class="overlay hidden" id="settingsOverlay">
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <h2 id="settingsTitle">الإعدادات</h2>
+    <label class="switch-row">صوت التنبيه للطلبات الجديدة<input type="checkbox" id="soundToggle" checked></label>
+    <label class="switch-row">إبقاء الشاشة مضاءة<input type="checkbox" id="wakeToggle" checked></label>
+    <div class="settings-actions">
+      <button type="button" class="btn btn-ghost btn-block" id="settingsClose">إغلاق</button>
+      <button type="button" class="btn btn-danger btn-block" id="logoutBtn">تسجيل الخروج</button>
+    </div>
+  </div>
+</div>
+
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js?v=2"></script>
-<script src="driver.js?v=7"></script>
+<script src="driver.js?v=8"></script>
 </body>
 </html>
