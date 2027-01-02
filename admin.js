@@ -67,14 +67,22 @@
   }
 
   function refresh() {
-    return { stats: loadStats, drivers: loadDrivers, live: loadLive, pricing: loadPricing, sos: loadSos, test: loadTest }[view]();
+    return {
+      stats: loadStats,
+      drivers: loadDrivers,
+      live: loadLive,
+      pricing: loadPricing,
+      sos: loadSos,
+      test: loadTest,
+      challenges: () => (window.loadQuestsAdmin ? window.loadQuestsAdmin() : toast('ملف quests-admin.js غير مرفوع أو غير محمّل', 'error'))
+    }[view]();
   }
 
   document.querySelectorAll('[data-view]').forEach((b) => {
     b.onclick = async () => {
       view = b.dataset.view;
       document.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('active', x === b));
-      ['stats', 'drivers', 'live', 'pricing', 'sos', 'test'].forEach((v) => $(v + 'View').classList.toggle('hidden', v !== view));
+      ['stats', 'drivers', 'live', 'pricing', 'sos', 'test', 'challenges'].forEach((v) => $(v + 'View').classList.toggle('hidden', v !== view));
       await refresh();
     };
   });
