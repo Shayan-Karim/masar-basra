@@ -43,6 +43,8 @@
   let kycSelfieBlob = null, kycIdBlob = null;
   let kycSelfiePreviewUrl = '', kycIdPreviewUrl = '';
   let renderedKey = '';
+  const WAIT_SECONDS = 300, STOP_KEY = 'masar_stop_after';
+  let waitTimer = null, selfCancelledId = null;
 
   const prefs = loadSettings();
   let gpsCheckSeq = 0, wakeWarned = false;
@@ -566,15 +568,6 @@
     toast('السحب والشحن الإلكتروني غير مفعّل بعد، راجع الإدارة.');
   });
 
-  function openSupport() {
-    const phone = M.normalizePhone(SUPPORT_WHATSAPP || APP.supportPhone || '');
-    if (!phone) return toast('رقم الدعم غير مضاف بعد (SUPPORT_WHATSAPP)');
-    const name = (profile && profile.full_name) || 'كابتن';
-    const code = (driver && driver.captain_code) || (user ? user.id.slice(0, 6).toUpperCase() : '');
-    const text = `مرحباً، أنا الكابتن ${name} (#${code})، أحتاج مساعدة في تطبيق مسار.`;
-    window.open('https://wa.me/' + phone.slice(1) + '?text=' + encodeURIComponent(text), '_blank', 'noopener');
-  }
-
   /* ---------- فحص GPS ---------- */
   function showGps(cls, label) {
     const badge = $('gpsBadge');
@@ -611,6 +604,7 @@
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if ($('camModal') && !$('camModal').classList.contains('hidden')) return stopCamera();
+    if ($('problemModal') && !$('problemModal').classList.contains('hidden')) return $('problemModal').classList.add('hidden');
     if ($('termsModal') && !$('termsModal').classList.contains('hidden')) return $('termsModal').classList.add('hidden');
     if ($('kycScreen') && !$('kycScreen').classList.contains('hidden')) return closeKycScreen();
     if ($('settingsOverlay') && !$('settingsOverlay').classList.contains('hidden')) return closeSettings();
@@ -921,6 +915,7 @@
     $('onlineHint').textContent = online
       ? 'خلّي التطبيق مفتوح والشاشة شغّالة حتى يوصل موقعك.'
       : (!verified ? 'أكمل التوثيق الإجباري وانتظر موافقة الإدارة لبدء استقبال الطلبات.' : '');
+    syncRideUi();
     renderProfile();
   }
 
@@ -1040,6 +1035,134 @@
     } finally {
       renderDriver();
     }
+  });
+
+  /* ---------- أثناء الرحلة: إخفاء الأزرار، الانتظار، والمشاكل ---------- */
+  const readStore = (key) => { try { return localStorage.getItem(key); } catch (err) { return null; } };
+  const writeStore = (key, value) => {
+    try {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    } catch (err) {
+      console.warn('storage', err);
+    }
+  };
+
+  function syncRideUi() {
+    const busy = Boolean(ride);
+    ['onlineBtn', 'onlineHint'].forEach((id) => { if ($(id)) $(id).classList.toggle('hidden', busy); });
+    const tabs = document.querySelector('.sheet > .tabs');
+    if (tabs) tabs.classList.toggle('hidden', busy);
+    if (busy) switchView('work');
+  }
+
+  // وقت بدء الانتظار محفوظ، فلا يعيد العدّاد من الصفر بعد التحديث
+  function waitRemaining() {
+    if (!ride || ride.status !== 'arrived') return WAIT_SECONDS;
+    const key = 'masar_arrived_' + ride.id;
+    let start = Number(readStore(key)) || ride.waitStart;
+    if (!start) {
+      start = Math.min(Date.parse(ride.arrived_at) || Date.now(), Date.now());
+      writeStore(key, String(start));
+    }
+    ride.waitStart = start;
+    return Math.max(0, WAIT_SECONDS - Math.floor((Date.now() - start) / 1000));
+  }
+
+  function stopWait() {
+    clearInterval(waitTimer);
+    waitTimer = null;
+  }
+
+  function endRideExtras(rideId) {
+    stopWait();
+    writeStore('masar_arrived_' + rideId, null);
+    writeStore(STOP_KEY, null);
+    if ($('problemModal')) $('problemModal').classList.add('hidden');
+  }
+
+  function updateWait() {
+    const arrived = Boolean(ride && ride.status === 'arrived');
+    const left = waitRemaining();
+    const time = String(Math.floor(left / 60)).padStart(2, '0') + ':' + String(left % 60).padStart(2, '0');
+    const text = left ? 'وقت الانتظار المتبقي: ' + time : 'انتهى وقت الانتظار (00:00)';
+    $('waitBox').classList.toggle('hidden', !arrived);
+    $('waitText').classList.toggle('hidden', !arrived);
+    $('noShowBtn').classList.toggle('hidden', !arrived);
+    $('waitBox').textContent = text;
+    $('waitText').textContent = text;
+    $('noShowBtn').disabled = !arrived || left > 0;
+    if (!arrived || !left) stopWait();
+  }
+
+  function renderRideExtras() {
+    if (!ride) return;
+    $('stopAfter').checked = readStore(STOP_KEY) === String(ride.id);
+    $('problemText').textContent = ride.status === 'arrived'
+      ? 'إذا ما حضر الزبون تقدر تلغي الرحلة بعد انتهاء 5 دقائق انتظار.'
+      : 'لا يمكن إلغاء الرحلة مباشرة بعد القبول. إذا واجهت ظرفاً طارئاً تواصل مع الدعم الفني لإلغائها فوراً.';
+    if (ride.status === 'arrived' && !waitTimer && waitRemaining() > 0) waitTimer = setInterval(updateWait, 1000);
+    updateWait();
+  }
+
+  function sendSupport(text) {
+    const phone = M.normalizePhone(SUPPORT_WHATSAPP || APP.supportPhone || '');
+    if (!phone) return toast('رقم الدعم غير مضاف بعد (SUPPORT_WHATSAPP)', 'error');
+    window.open('https://wa.me/' + phone.slice(1) + '?text=' + encodeURIComponent(text), '_blank', 'noopener');
+  }
+
+  function captainTag() {
+    const name = (profile && profile.full_name) || 'كابتن';
+    const code = (driver && driver.captain_code) || (user ? user.id.slice(0, 6).toUpperCase() : '');
+    return `الكابتن ${name} (#${code})`;
+  }
+
+  function openSupport() {
+    sendSupport(`مرحباً، أنا ${captainTag()}، أحتاج مساعدة في تطبيق مسار.`);
+  }
+
+  function openRideSupport() {
+    if (!ride) return openSupport();
+    const stage = STAGES[ride.status];
+    sendSupport(`مرحباً، أنا ${captainTag()}، عندي مشكلة في رحلة.\nمعرف الرحلة: ${ride.id}\nالحالة: ${stage ? stage.title : ride.status} (${ride.status})`);
+  }
+
+  on('problemBtn', 'click', () => {
+    if (!ride) return;
+    renderRideExtras();
+    $('problemModal').classList.remove('hidden');
+  });
+  on('problemClose', 'click', () => $('problemModal').classList.add('hidden'));
+  on('problemSupport', 'click', openRideSupport);
+  on('stopAfter', 'change', () => {
+    if (ride) writeStore(STOP_KEY, $('stopAfter').checked ? String(ride.id) : null);
+  });
+
+  on('noShowBtn', 'click', async () => {
+    if (!ride || ride.status !== 'arrived' || waitRemaining() > 0) return;
+    const rideId = ride.id;
+    if (!confirm('متأكد الزبون ما حضر وتريد تلغي الرحلة؟')) return;
+    $('noShowBtn').disabled = true;
+    selfCancelledId = rideId;
+    try {
+      const { data, error } = await db.from('rides').update({ status: 'cancelled' })
+        .eq('id', rideId).eq('driver_id', user.id).eq('status', 'arrived').select();
+      if (error || !data || !data.length) {
+        selfCancelledId = null;
+        toast('ما انلغت الرحلة، تواصل مع الدعم', 'error');
+        updateWait();
+      } else {
+        endRideExtras(rideId);
+        ride = null;
+        await setRide(null);
+        toast('تم إلغاء الرحلة لعدم حضور الزبون', 'success');
+      }
+    } catch (err) {
+      selfCancelledId = null;
+      toast('صار خطأ بالاتصال، حاول مرة ثانية', 'error');
+      updateWait();
+    }
+    await reload();
   });
 
   /* ---------- الطلبات والرحلة النشطة ---------- */
@@ -1185,10 +1308,13 @@
   async function setRide(row) {
     const previous = ride;
     ride = row;
+    if (previous && (!row || row.id !== previous.id)) endRideExtras(previous.id);
+    syncRideUi();
     if (!row) {
+      stopWait();
       if (previous) {
         const last = await db.from('rides').select('status').eq('id', previous.id).maybeSingle();
-        if (last.data && last.data.status === 'cancelled') toast('الزبون ألغى الرحلة', 'error');
+        if (last.data && last.data.status === 'cancelled' && previous.id !== selfCancelledId) toast('الزبون ألغى الرحلة', 'error');
         if (!driver.is_online || !isFullyVerified()) stopGps();
       }
       $('activeRide').classList.add('hidden');
@@ -1211,6 +1337,7 @@
     $('stageText').textContent = stage.button;
     $('navText').textContent = toDropoff ? 'ملاحة للوجهة' : 'ملاحة للزبون';
     updateNavLink();
+    renderRideExtras();
     if (targetMarker) targetMarker.setLatLng(target);
     else targetMarker = L.circleMarker(target, { radius: 10, color: '#fff', weight: 3, fillColor: '#00C875', fillOpacity: 1 }).addTo(map);
     if (!previous || previous.id !== row.id) {
@@ -1240,6 +1367,7 @@
     const { next } = stage;
     if (next === 'completed' && !confirm('متأكد وصلتوا وتريد تنهي الرحلة؟')) return;
     $('stageBtn').disabled = true;
+    const rideId = ride.id;
     try {
       const change = { status: next };
       if (next === 'completed') change.final_fare_iqd = ride.estimated_fare_iqd;
@@ -1249,8 +1377,14 @@
         toast('ما تحدثت الرحلة، تأكد من حالتها', 'error');
       } else if (next === 'completed') {
         toast('عاشت إيدك، اكتملت الرحلة', 'success');
+        const stopNow = readStore(STOP_KEY) === String(rideId);
+        endRideExtras(rideId);
         ride = null;
-        if (!driver.is_online || !isFullyVerified()) stopGps();
+        await setRide(null);
+        if (stopNow && await setOnline(false)) {
+          stopGps();
+          toast('تم إيقاف استقبال الطلبات كما طلبت');
+        } else if (!driver.is_online || !isFullyVerified()) stopGps();
         loadEarnings();
       }
     } catch (err) {
@@ -1478,6 +1612,7 @@
     closeReport();
     closeProfile();
     closeSettings();
+    stopWait();
     stopGps();
     if (channel) db.removeChannel(channel);
     await db.auth.signOut();
