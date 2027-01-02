@@ -305,4 +305,66 @@ td .input { min-width: 90px; }
 .cam-foot { display: flex; align-items: center; justify-content: center; gap: 16px; padding: 18px 16px calc(24px + env(safe-area-inset-bottom)); background: rgba(15, 23, 42, .95); }
 .cam-shutter { width: 72px; height: 72px; border-radius: 50%; border: 5px solid #fff; background: var(--green); cursor: pointer; }
 .cam-shutter:disabled { opacity: .5; }
+/* ---------- تحديث بطاقة الأرباح وساعات العمل ---------- */
+.earn-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 16px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--ink);
+  color: #fff;
+  text-align: start;
+  cursor: pointer;
+  transition: transform .12s ease, opacity .12s ease;
+}
+
+.earn-card:active {
+  transform: scale(.985);
+  opacity: .92;
+}
+
+.earn-card .earn-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.earn-card strong {
+  display: block;
+  font-size: 1.05rem;
+  color: #fff;
+}
+
+.earn-card .earn-info > span {
+  color: #CBD5E1;
+  font-size: .85rem;
+}
+
+.earn-card .earn-cta {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1.5px solid var(--green);
+  background: rgba(0, 200, 117, .12);
+  color: var(--green);
+  font-size: .78rem;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+@media (max-width: 380px) {
+  .earn-card {
+    padding: 14px 12px;
+    gap: 8px;
+  }
+  .earn-card .earn-cta {
+    padding: 5px 10px;
+    font-size: .72rem;
+  }
+}
 
