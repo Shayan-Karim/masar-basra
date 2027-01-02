@@ -20,19 +20,24 @@
     women: 'نسائي'
   };
 
-  let authMode = 'login', user, profile, driver, driverPrivate = null, ride = null;
+  const RESORT_METERS = 50;
+  const MAX_SHOWN = 10;
+  const MIN_RATE_MINUTES = 15; // لا يُحسب معدل الساعة قبل 15 دقيقة عمل فعلية
+  const SIGNED_URL_TTL_MS = 50 * 60 * 1000; // تجديد رابط الصورة كل 50 دقيقة
+
+  let authMode = 'login', user = null, profile = null, driver = null, driverPrivate = null, ride = null;
+  let privateLoaded = false;
   let map = null, meMarker = null, targetMarker = null, position = null, watchId = null, wakeLock = null, audio = null;
   let openRides = [], allRides = [], seen = new Set(), rejected = new Set();
-  let sending = false, loading = false, loadingPrivate = false;
+  let sending = false, loading = false, loadingPrivate = false, earningsPromise = null;
   let channel = null, reloadTimer = null, pollTimer = null, locTimer = null;
   let sortedFrom = null, shownOrder = '', orderChangedAt = 0, acceptingId = null;
   let tierTitles = { ...TIER_FALLBACK };
-  let nidRevealed = false, reportPeriod = 'day', selfieUrlCache = '';
-  let camStream = null, camMode = 'selfie';
+  let nidRevealed = false, reportPeriod = 'day';
+  let selfieUrlCache = '', selfieLoadedPath = '', selfieUrlFetchedAt = 0;
+  let camStream = null, camMode = 'selfie', camSessionId = 0;
   let kycSelfieBlob = null, kycIdBlob = null;
   let kycSelfiePreviewUrl = '', kycIdPreviewUrl = '';
-  const RESORT_METERS = 50;
-  const MAX_SHOWN = 10;
   let renderedKey = '';
 
   const prefs = {
@@ -68,6 +73,32 @@
     if (n === 2) return 'رحلتان';
     if (n <= 10) return `${n} رحلات`;
     return `${n} رحلة`;
+  }
+
+  function formatMinutesAr(mins) {
+    if (mins <= 0) return '0 دقيقة';
+    if (mins === 1) return 'دقيقة واحدة';
+    if (mins === 2) return 'دقيقتان';
+    if (mins <= 10) return `${mins} دقائق`;
+    return `${mins} دقيقة`;
+  }
+
+  function formatWorkTime(minutes, withWorkWord = false) {
+    const mins = Math.round(minutes);
+    if (mins <= 0) return withWorkWord ? '0 دقيقة عمل' : '0 دقيقة';
+    if (mins < 60) {
+      const label = formatMinutesAr(mins);
+      return withWorkWord ? `${label} عمل` : label;
+    }
+    const h = (minutes / 60).toFixed(1);
+    return withWorkWord ? `${h} ساعة عمل` : `${h} ساعة`;
+  }
+
+  function formatTableTime(minutes) {
+    const mins = Math.round(minutes);
+    if (mins <= 0) return '0';
+    if (mins < 60) return `${mins} د`;
+    return `${(minutes / 60).toFixed(1)} س`;
   }
 
   function maskNationalId(nid) {
@@ -130,7 +161,7 @@
   }
 
   function resortOnMove() {
-    if (!position || !driver || !driver.is_online || ride || !openRides.length) return;
+    if (!position || !driver || !driver.is_online || !isFullyVerified() || ride || !openRides.length) return;
     if (sortedFrom && sortedFrom.live &&
         haversine(sortedFrom.lat, sortedFrom.lng, position.lat, position.lng) < RESORT_METERS) return;
     renderRequests();
@@ -189,6 +220,7 @@
   }
 
   function stopCamera() {
+    camSessionId++;
     if (camStream) {
       camStream.getTracks().forEach((t) => t.stop());
       camStream = null;
@@ -201,6 +233,8 @@
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       return toast('متصفحك لا يدعم الكاميرا المباشرة، استخدم Chrome الحديث', 'error');
     }
+    stopCamera();
+    const mySession = ++camSessionId;
     camMode = mode;
     const isSelfie = mode === 'selfie';
     $('camTitle').textContent = isSelfie ? 'التقط صورة شخصية مباشرة' : 'صوّر البطاقة الوطنية مباشرة';
@@ -213,7 +247,7 @@
     $('camSnap').disabled = true;
 
     try {
-      camStream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: {
           facingMode: isSelfie ? 'user' : { ideal: 'environment' },
@@ -221,12 +255,19 @@
           height: { ideal: 960 }
         }
       });
+      if (mySession !== camSessionId) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      camStream = stream;
       $('camVideo').srcObject = camStream;
       await $('camVideo').play();
-      $('camSnap').disabled = false;
+      if (mySession === camSessionId) $('camSnap').disabled = false;
     } catch (err) {
-      stopCamera();
-      toast('يجب السماح بصلاحية الكاميرا لإكمال التوثيق الإجباري', 'error');
+      if (mySession === camSessionId) {
+        stopCamera();
+        toast('يجب السماح بصلاحية الكاميرا لإكمال التوثيق الإجباري', 'error');
+      }
     }
   }
 
@@ -255,11 +296,12 @@
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     }
 
+    const capturedMode = camMode;
     canvas.toBlob((blob) => {
       stopCamera();
       if (!blob) return toast('تعذر التقاط الصورة، حاول مرة ثانية', 'error');
 
-      if (camMode === 'selfie') {
+      if (capturedMode === 'selfie') {
         kycSelfieBlob = blob;
         if (kycSelfiePreviewUrl) URL.revokeObjectURL(kycSelfiePreviewUrl);
         kycSelfiePreviewUrl = URL.createObjectURL(blob);
@@ -354,8 +396,11 @@
       if (error) throw new Error(error.message);
 
       driverPrivate = data;
+      privateLoaded = true;
       if (selfieUrlCache && selfieUrlCache.startsWith('blob:')) URL.revokeObjectURL(selfieUrlCache);
       selfieUrlCache = URL.createObjectURL(kycSelfieBlob);
+      selfieLoadedPath = selfiePath;
+      selfieUrlFetchedAt = Date.now();
       setAvatarSrc(selfieUrlCache);
 
       toast('تم إرسال التوثيق بنجاح، بانتظار مطابقة الإدارة', 'success');
@@ -376,11 +421,30 @@
       const { data, error } = await db.from('driver_private').select('*').eq('user_id', user.id).maybeSingle();
       if (error) return;
       driverPrivate = data;
+      privateLoaded = true;
       renderDriver();
-      if (data && data.selfie_path && !selfieUrlCache) {
-        const signed = await db.storage.from('driver-selfies').createSignedUrl(data.selfie_path, 3600);
+
+      const path = data && data.selfie_path ? data.selfie_path : '';
+      if (!path) {
+        if (selfieUrlCache && selfieUrlCache.startsWith('blob:')) URL.revokeObjectURL(selfieUrlCache);
+        selfieUrlCache = '';
+        selfieLoadedPath = '';
+        selfieUrlFetchedAt = 0;
+        setAvatarSrc('');
+        return;
+      }
+
+      const needsRefresh = !selfieUrlCache ||
+        selfieLoadedPath !== path ||
+        (!selfieUrlCache.startsWith('blob:') && Date.now() - selfieUrlFetchedAt > SIGNED_URL_TTL_MS);
+
+      if (needsRefresh) {
+        const signed = await db.storage.from('driver-selfies').createSignedUrl(path, 3600);
         if (!signed.error && signed.data && signed.data.signedUrl) {
+          if (selfieUrlCache && selfieUrlCache.startsWith('blob:')) URL.revokeObjectURL(selfieUrlCache);
           selfieUrlCache = signed.data.signedUrl;
+          selfieLoadedPath = path;
+          selfieUrlFetchedAt = Date.now();
           setAvatarSrc(selfieUrlCache);
         }
       }
@@ -497,19 +561,26 @@
     const name = $('fullName').value.trim();
     if (!email) return toast('اكتب رقم عراقي صحيح يبدأ بـ 07', 'error');
     if (authMode === 'signup' && name.length < 2) return toast('اكتب اسمك من فضلك', 'error');
+
     $('authBtn').disabled = true;
-    const { data, error } = authMode === 'login'
-      ? await db.auth.signInWithPassword({ email, password })
-      : await db.auth.signUp({ email, password, options: { data: { full_name: name, phone, role: 'driver' } } });
-    if (error || !data.session) $('authBtn').disabled = false;
-    if (error) return toast(authMode === 'login' ? 'تعذر الدخول، تأكد من الرقم وكلمة المرور' : 'تعذر التسجيل: ' + error.message, 'error');
-    if (!data.session) return toast('أوقف خيار Confirm Email من إعدادات Supabase', 'error');
     try {
+      const { data, error } = authMode === 'login'
+        ? await db.auth.signInWithPassword({ email, password })
+        : await db.auth.signUp({ email, password, options: { data: { full_name: name, phone, role: 'driver' } } });
+      if (error) {
+        toast(authMode === 'login' ? 'تعذر الدخول، تأكد من الرقم وكلمة المرور' : 'تعذر التسجيل: ' + error.message, 'error');
+        return;
+      }
+      if (!data.session) {
+        toast('أوقف خيار Confirm Email من إعدادات Supabase', 'error');
+        return;
+      }
       await start(data.session.user);
     } catch (err) {
       fail('صار خطأ بالاتصال، حاول مرة ثانية');
+    } finally {
+      $('authBtn').disabled = false;
     }
-    $('authBtn').disabled = false;
   });
 
   async function loadTiers() {
@@ -563,12 +634,17 @@
       return toast('أكمل كل الحقول المطلوبة', 'error');
     }
     $('carBtn').disabled = true;
-    const { data, error } = await db.from('drivers').insert(row).select().single();
-    $('carBtn').disabled = false;
-    if (error) return toast('ما انحفظت البيانات: ' + error.message, 'error');
-    driver = data;
-    await openApp();
-    openKycScreen();
+    try {
+      const { data, error } = await db.from('drivers').insert(row).select().single();
+      if (error) return toast('ما انحفظت البيانات: ' + error.message, 'error');
+      driver = data;
+      await openApp();
+      openKycScreen();
+    } catch (err) {
+      toast('صار خطأ بالاتصال، حاول مرة ثانية', 'error');
+    } finally {
+      $('carBtn').disabled = false;
+    }
   });
 
   async function openApp() {
@@ -601,6 +677,7 @@
 
   /* ---------- عرض حالة التوثيق وملف الكابتن ---------- */
   function renderKycBanners() {
+    if (!privateLoaded) return;
     const st = kycStatus();
     const reason = driverPrivate && driverPrivate.kyc_reject_reason ? driverPrivate.kyc_reject_reason : '';
 
@@ -676,7 +753,7 @@
   function renderProfile() {
     if (!driver) return;
     const verified = isFullyVerified();
-    const online = driver.is_online === true;
+    const online = driver.is_online === true && verified;
     const st = kycStatus();
 
     if (profile) {
@@ -800,14 +877,19 @@
   }
 
   async function sendLocation() {
-    if (!position || sending || !driver || !(driver.is_online || ride)) return;
+    if (!position || sending || !driver || !((driver.is_online && isFullyVerified()) || ride)) return;
     sending = true;
-    const { lat, lng } = position;
-    const jobs = [db.from('drivers').update({ current_lat: lat, current_lng: lng, updated_at: new Date().toISOString() }).eq('user_id', user.id)];
-    if (ride) jobs.push(db.from('rides').update({ driver_lat: lat, driver_lng: lng }).eq('id', ride.id).in('status', ACTIVE));
-    const results = await Promise.all(jobs);
-    if (results.some((r) => r.error)) toast('ما انرسل موقعك، تأكد من الإنترنت', 'error');
-    sending = false;
+    try {
+      const { lat, lng } = position;
+      const jobs = [db.from('drivers').update({ current_lat: lat, current_lng: lng, updated_at: new Date().toISOString() }).eq('user_id', user.id)];
+      if (ride) jobs.push(db.from('rides').update({ driver_lat: lat, driver_lng: lng }).eq('id', ride.id).in('status', ACTIVE));
+      const results = await Promise.all(jobs);
+      if (results.some((r) => r.error)) toast('ما انرسل موقعك، تأكد من الإنترنت', 'error');
+    } catch (err) {
+      toast('ما انرسل موقعك، تأكد من الإنترنت', 'error');
+    } finally {
+      sending = false;
+    }
   }
 
   async function setOnline(value) {
@@ -828,12 +910,19 @@
   }
 
   on('onlineBtn', 'click', async () => {
+    if (!driver) return;
     $('onlineBtn').disabled = true;
-    const ok = await setOnline(!driver.is_online);
-    if (!ok) return renderDriver();
-    if (driver.is_online) startGps();
-    else if (!ride) stopGps();
-    await reload();
+    try {
+      const ok = await setOnline(!driver.is_online);
+      if (!ok) return;
+      if (driver.is_online && isFullyVerified()) startGps();
+      else if (!ride) stopGps();
+      await reload();
+    } catch (err) {
+      toast('صار خطأ بالاتصال، حاول مرة ثانية', 'error');
+    } finally {
+      renderDriver();
+    }
   });
 
   /* ---------- الطلبات والرحلة النشطة ---------- */
@@ -841,6 +930,7 @@
     if (loading || !user) return;
     loading = true;
     try {
+      if (!privateLoaded) await loadDriverPrivate();
       const own = await db.from('drivers').select('*').eq('user_id', user.id).single();
       if (!own.error) {
         driver = own.data;
@@ -850,6 +940,7 @@
         .in('status', ACTIVE).order('created_at', { ascending: false }).limit(1).maybeSingle();
       if (current.error) return;
       await setRide(current.data);
+      if (!ride && (!driver.is_online || !isFullyVerified())) stopGps();
       openRides = [];
       if (!ride && driver.is_online && isFullyVerified()) {
         const res = await db.from('rides').select('*').eq('status', 'requested').is('driver_id', null)
@@ -897,6 +988,8 @@
 
     box.innerHTML = '';
     list.forEach((r, index) => {
+      const distKm = Number(r.distance_km) || 0;
+      const durMin = Math.round(Number(r.duration_min) || 0);
       const card = document.createElement('article');
       card.className = 'req';
       card.innerHTML = `
@@ -911,8 +1004,8 @@
             <li class="req-to">${ICONS.flag}<small>الوجهة</small><strong>${escapeHtml(shortAddress(r.dropoff_address))}</strong></li>
           </ul>
           <div class="req-chips">
-            <span class="req-chip">${ICONS.gauge}${Number(r.distance_km)} كم</span>
-            <span class="req-chip">${ICONS.timer}${Number(r.duration_min)} دقيقة</span>
+            <span class="req-chip">${ICONS.gauge}${distKm} كم</span>
+            <span class="req-chip">${ICONS.timer}${durMin} دقيقة</span>
             <span class="req-chip">${ICONS.cash}${r.payment_method === 'wallet' ? 'محفظة' : 'نقدي'}</span>
           </div>
           <div class="req-actions">
@@ -973,7 +1066,7 @@
       if (previous) {
         const last = await db.from('rides').select('status').eq('id', previous.id).maybeSingle();
         if (last.data && last.data.status === 'cancelled') toast('الزبون ألغى الرحلة', 'error');
-        if (!driver.is_online) stopGps();
+        if (!driver.is_online || !isFullyVerified()) stopGps();
       }
       $('activeRide').classList.add('hidden');
       if (targetMarker) targetMarker.remove();
@@ -982,6 +1075,7 @@
     }
     startGps();
     const stage = STAGES[row.status];
+    if (!stage) return;
     const toDropoff = row.status === 'in_progress';
     const target = toDropoff ? [row.dropoff_lat, row.dropoff_lng] : [row.pickup_lat, row.pickup_lng];
     const isWallet = row.payment_method === 'wallet';
@@ -997,10 +1091,12 @@
     if (targetMarker) targetMarker.setLatLng(target);
     else targetMarker = L.circleMarker(target, { radius: 10, color: '#fff', weight: 3, fillColor: '#00C875', fillOpacity: 1 }).addTo(map);
     if (!previous || previous.id !== row.id) {
+      const rideId = row.id;
       map.setView(target, 15);
       $('customerName').textContent = '...';
       $('contactRow').classList.add('hidden');
       const { data } = await db.from('profiles').select('full_name,phone').eq('id', row.customer_id).maybeSingle();
+      if (!ride || ride.id !== rideId) return;
       if (!data) {
         $('customerName').textContent = 'غير معروف';
         return;
@@ -1016,21 +1112,29 @@
 
   on('stageBtn', 'click', async () => {
     if (!ride) return;
-    const { next } = STAGES[ride.status];
+    const stage = STAGES[ride.status];
+    if (!stage) return;
+    const { next } = stage;
     if (next === 'completed' && !confirm('متأكد وصلتوا وتريد تنهي الرحلة؟')) return;
     $('stageBtn').disabled = true;
-    const change = { status: next };
-    if (next === 'completed') change.final_fare_iqd = ride.estimated_fare_iqd;
-    const { data, error } = await db.from('rides').update(change)
-      .eq('id', ride.id).eq('driver_id', user.id).eq('status', ride.status).select();
-    if (error || !data.length) toast('ما تحدثت الرحلة، تأكد من حالتها', 'error');
-    else if (next === 'completed') {
-      toast('عاشت إيدك، اكتملت الرحلة', 'success');
-      ride = null;
-      if (!driver.is_online) stopGps();
-      loadEarnings();
+    try {
+      const change = { status: next };
+      if (next === 'completed') change.final_fare_iqd = ride.estimated_fare_iqd;
+      const { data, error } = await db.from('rides').update(change)
+        .eq('id', ride.id).eq('driver_id', user.id).eq('status', ride.status).select();
+      if (error || !data || !data.length) {
+        toast('ما تحدثت الرحلة، تأكد من حالتها', 'error');
+      } else if (next === 'completed') {
+        toast('عاشت إيدك، اكتملت الرحلة', 'success');
+        ride = null;
+        if (!driver.is_online || !isFullyVerified()) stopGps();
+        loadEarnings();
+      }
+    } catch (err) {
+      toast('صار خطأ بالاتصال، حاول مرة ثانية', 'error');
+    } finally {
+      $('stageBtn').disabled = false;
     }
-    $('stageBtn').disabled = false;
     await reload();
   });
 
@@ -1042,7 +1146,9 @@
   function rideMinutes(r) {
     if (r.accepted_at && r.completed_at) {
       const diff = (new Date(r.completed_at) - new Date(r.accepted_at)) / 60000;
-      if (diff >= 1 && diff <= 600) return { minutes: diff, estimated: false };
+      if (diff > 0 && diff <= 600) {
+        return { minutes: Math.max(1, diff), estimated: false };
+      }
     }
     return { minutes: Math.max(0, Number(r.duration_min) || 0), estimated: true };
   }
@@ -1061,8 +1167,22 @@
       if (m.estimated) hasEstimated = true;
     });
     const hours = minutes / 60;
-    const rate = hours > 0 ? Math.round(total / hours) : 0;
-    return { trips: rows.length, total, cash, wallet, net, hours, rate, hasEstimated };
+    const hasHourlyRate = minutes >= MIN_RATE_MINUTES && total > 0;
+    const rate = hasHourlyRate ? Math.round((total / hours) / 250) * 250 : 0;
+    const avgPerTrip = rows.length > 0 ? Math.round((total / rows.length) / 250) * 250 : 0;
+    return {
+      trips: rows.length,
+      total,
+      cash,
+      wallet,
+      net,
+      minutes,
+      hours,
+      rate,
+      hasHourlyRate,
+      avgPerTrip,
+      hasEstimated
+    };
   }
 
   function startOfDay(d) {
@@ -1071,7 +1191,7 @@
 
   function startOfIraqiWeek(d) {
     const base = startOfDay(d);
-    const offset = (base.getDay() + 1) % 7;
+    const offset = (base.getDay() + 1) % 7; // السبت = 0
     base.setDate(base.getDate() - offset);
     return base;
   }
@@ -1139,9 +1259,13 @@
 
     if ($('sumLabel')) $('sumLabel').textContent = data.title;
     if ($('sumTotal')) $('sumTotal').textContent = formatIQD(c.total);
-    if ($('sumRate')) $('sumRate').textContent = `معدل الربح: ${formatIQD(c.rate)} / ساعة`;
+    if ($('sumRate')) {
+      if (c.trips === 0) $('sumRate').textContent = 'معدل الربح: 0 د.ع / ساعة';
+      else if (c.hasHourlyRate) $('sumRate').textContent = `معدل الربح: ${formatIQD(c.rate)} / ساعة`;
+      else $('sumRate').textContent = `متوسط الرحلة: ${formatIQD(c.avgPerTrip)}`;
+    }
     if ($('sumTrips')) $('sumTrips').textContent = formatTrips(c.trips);
-    if ($('sumHours')) $('sumHours').textContent = `${c.hours.toFixed(1)} ساعة عمل`;
+    if ($('sumHours')) $('sumHours').textContent = formatWorkTime(c.minutes, true);
     if ($('hoursNote')) $('hoursNote').classList.toggle('hidden', !(c.trips > 0 && c.hasEstimated));
     if ($('sumCash')) $('sumCash').textContent = formatIQD(c.cash);
     if ($('sumWallet')) $('sumWallet').textContent = formatIQD(c.wallet);
@@ -1152,7 +1276,7 @@
         <tr>
           <td>${escapeHtml(b.label)}</td>
           <td>${b.stats.trips}</td>
-          <td>${b.stats.hours.toFixed(1)}</td>
+          <td>${formatTableTime(b.stats.minutes)}</td>
           <td>${escapeHtml(formatIQD(b.stats.total))}</td>
         </tr>`).join('');
     }
@@ -1170,11 +1294,12 @@
     const done = allRides.filter((r) => r.status === 'completed');
     const data = buildPeriodData(done, reportPeriod);
     const lines = [
-      ['الفترة', 'عدد الرحلات', 'الساعات', 'إجمالي الأرباح (د.ع)', 'نقدي (د.ع)', 'محفظة (د.ع)', 'صافي الربح (د.ع)'].join(','),
+      ['الفترة', 'عدد الرحلات', 'الدقائق', 'الساعات', 'إجمالي الأرباح (د.ع)', 'نقدي (د.ع)', 'محفظة (د.ع)', 'صافي الربح (د.ع)'].join(','),
       ...data.buckets.map((b) => [
         `"${b.label.replace(/"/g, '""')}"`,
         b.stats.trips,
-        b.stats.hours.toFixed(1),
+        Math.round(b.stats.minutes),
+        b.stats.hours.toFixed(2),
         b.stats.total,
         b.stats.cash,
         b.stats.wallet,
@@ -1192,35 +1317,47 @@
 
   async function loadEarnings() {
     if (!user) return;
-    const all = [];
-    for (let from = 0; ; from += 1000) {
-      const { data, error } = await db.from('rides').select('*').eq('driver_id', user.id)
-        .order('created_at', { ascending: false }).range(from, from + 999);
-      if (error) return toast('تعذر تحميل السجل', 'error');
-      all.push(...data);
-      if (data.length < 1000) break;
-    }
-    allRides = all;
-    const done = all.filter((r) => r.status === 'completed');
-    const todayStart = startOfDay(new Date());
-    const todayDone = done.filter((r) => rideDate(r) >= todayStart);
-    const todayStats = summarize(todayDone);
-    const allStats = summarize(done);
+    if (earningsPromise) return earningsPromise;
+    earningsPromise = (async () => {
+      const all = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await db.from('rides').select('*').eq('driver_id', user.id)
+          .order('created_at', { ascending: false }).range(from, from + 999);
+        if (error) {
+          toast('تعذر تحميل السجل', 'error');
+          return;
+        }
+        all.push(...data);
+        if (data.length < 1000) break;
+      }
+      allRides = all;
+      const done = all.filter((r) => r.status === 'completed');
+      const todayStart = startOfDay(new Date());
+      const todayDone = done.filter((r) => rideDate(r) >= todayStart);
+      const todayStats = summarize(todayDone);
+      const allStats = summarize(done);
 
-    if ($('todayTotal')) $('todayTotal').textContent = formatIQD(todayStats.total);
-    if ($('allTotal')) $('allTotal').textContent = formatIQD(allStats.total);
-    if ($('todayEarn')) $('todayEarn').textContent = formatIQD(todayStats.total);
-    if ($('todayHours')) $('todayHours').textContent = `${todayStats.hours.toFixed(1)} ساعة`;
-    if ($('profTrips')) $('profTrips').textContent = formatTrips(done.length);
+      if ($('todayTotal')) $('todayTotal').textContent = formatIQD(todayStats.total);
+      if ($('allTotal')) $('allTotal').textContent = formatIQD(allStats.total);
+      if ($('todayEarn')) $('todayEarn').textContent = formatIQD(todayStats.total);
+      if ($('todayHours')) $('todayHours').textContent = formatWorkTime(todayStats.minutes);
+      if ($('profTrips')) $('profTrips').textContent = formatTrips(done.length);
 
-    if ($('history')) {
-      $('history').innerHTML = all.slice(0, 30).map((r) =>
-        `<div class="card"><strong>${escapeHtml(shortAddress(r.dropoff_address))}</strong><p class="muted">${new Date(r.created_at).toLocaleString('ar-IQ')}</p><p>${formatIQD(r.final_fare_iqd ?? r.estimated_fare_iqd)} <span class="badge">${r.status === 'completed' ? 'مكتملة' : r.status === 'cancelled' ? 'ملغاة' : 'جارية'}</span></p></div>`
-      ).join('') || 'بعد ما عندك رحلات.';
-    }
+      if ($('history')) {
+        $('history').innerHTML = all.slice(0, 30).map((r) =>
+          `<div class="card"><strong>${escapeHtml(shortAddress(r.dropoff_address))}</strong><p class="muted">${new Date(r.created_at).toLocaleString('ar-IQ')}</p><p>${formatIQD(r.final_fare_iqd ?? r.estimated_fare_iqd)} <span class="badge">${r.status === 'completed' ? 'مكتملة' : r.status === 'cancelled' ? 'ملغاة' : 'جارية'}</span></p></div>`
+        ).join('') || 'بعد ما عندك رحلات.';
+      }
 
-    if ($('reportScreen') && !$('reportScreen').classList.contains('hidden')) {
-      renderReport();
+      if ($('reportScreen') && !$('reportScreen').classList.contains('hidden')) {
+        renderReport();
+      }
+    })();
+
+    try {
+      await earningsPromise;
+    } finally {
+      earningsPromise = null;
     }
   }
 
