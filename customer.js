@@ -358,9 +358,11 @@
     driverInfo = null;
     if (driverMarker) driverMarker.remove();
     driverMarker = null;
+        document.dispatchEvent(new CustomEvent('masar:customer-ride', { detail: null }));
     showPanel('booking');
     loadDrivers();
   }
+
 
   $('cancelBtn').onclick = async () => {
     if (!ride || !confirm('متأكد تريد تلغي الرحلة؟')) return;
