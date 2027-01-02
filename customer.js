@@ -326,8 +326,10 @@
       if (driverMarker) driverMarker.setLatLng(pos);
       else driverMarker = L.circleMarker(pos, { radius: 11, color: '#0F172A', weight: 4, fillColor: '#FFB800', fillOpacity: 1 }).addTo(map);
     }
+    
     if (row.driver_id && (!driverInfo || driverInfo.id !== row.driver_id)) await loadDriver(row.driver_id);
     $('driverCard').classList.toggle('hidden', !row.driver_id);
+    document.dispatchEvent(new CustomEvent('masar:customer-ride', { detail: row }));
   }
 
   async function loadDriver(id) {
