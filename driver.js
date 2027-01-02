@@ -838,6 +838,8 @@
     setTimeout(() => map && map.invalidateSize(), 100);
     await loadDriverPrivate();
     renderDriver();
+    window.masarDriverReady = true;
+    document.dispatchEvent(new CustomEvent('masar:driver-ready'));
     if (!channel) {
       channel = db.channel('driver-' + user.id)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'rides' }, scheduleReload)
