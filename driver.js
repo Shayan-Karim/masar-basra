@@ -17,6 +17,7 @@
   let sortedFrom = null, shownOrder = '', orderChangedAt = 0, acceptingId = null;
   const RESORT_METERS = 50; // أقل حركة تستدعي إعادة ترتيب الطلبات
   const MAX_SHOWN = 10;
+  let renderedKey = '';
 
   if (!db) {
     show('auth');
@@ -355,22 +356,47 @@
 
   function renderRequests() {
     const box = $('requests');
-    box.innerHTML = '';
     const from = captainLocation();
     sortedFrom = from;
     const list = sortedRides(from).slice(0, MAX_SHOWN);
     const order = list.map((r) => r.id).join();
     if (shownOrder && order !== shownOrder) orderChangedAt = Date.now();
     shownOrder = order;
-    list.forEach((r) => {
+
+    const counter = $('requestsCount');
+    counter.classList.toggle('hidden', !list.length);
+    counter.textContent = openRides.length > list.length
+      ? `أقرب ${list.length} من ${openRides.length} طلب`
+      : `عدد الطلبات: ${list.length}`;
+
+    // إعادة الرسم أثناء السحب تزعج الكابتن، فنرسم فقط عند وجود تغيير
+    const key = JSON.stringify([acceptingId, Boolean(ride), driver.is_online, openRides.length,
+      list.map((r) => [r.id, distanceLabel(from, distanceToPickup(from, r))])]);
+    if (key === renderedKey) return;
+    renderedKey = key;
+
+    // البطاقة المعروضة حالياً (الأقرب إلى الحافة اليمنى)
+    const edge = box.getBoundingClientRect().right;
+    const offset = (el) => el.getBoundingClientRect().right - edge;
+    const cards = [...box.querySelectorAll('.req')];
+    let current = 0;
+    cards.forEach((el, i) => {
+      if (Math.abs(offset(el)) < Math.abs(offset(cards[current]))) current = i;
+    });
+    const keepId = current > 0 ? cards[current].dataset.id : null;
+
+    box.innerHTML = '';
+    list.forEach((r, index) => {
       const card = document.createElement('article');
       card.className = 'req';
+      card.dataset.id = r.id;
       card.innerHTML = `
         <div class="req-head">
           <span class="req-price">${formatIQD(r.estimated_fare_iqd)}</span>
           <span class="req-pill">${ICONS.pin}<span>${escapeHtml(distanceLabel(from, distanceToPickup(from, r)))}</span></span>
         </div>
         <div class="req-body">
+          <p class="req-number">الطلب ${index + 1} من ${list.length}</p>
           <ul class="req-stops">
             <li class="req-from"><small>نقطة الانطلاق</small><strong>${escapeHtml(shortAddress(r.pickup_address))}</strong></li>
             <li class="req-to">${ICONS.flag}<small>الوجهة</small><strong>${escapeHtml(shortAddress(r.dropoff_address))}</strong></li>
@@ -403,6 +429,9 @@
       };
       box.appendChild(card);
     });
+    box.scrollLeft = 0; // البداية (الأقرب) على اليمين
+    const kept = keepId && [...box.children].find((el) => el.dataset.id === keepId);
+    if (kept) box.scrollBy({ left: offset(kept), behavior: 'instant' });
     if (!list.length && !ride) box.textContent = driver.is_online ? 'ماكو طلبات هسه، ننتظر...' : 'أنت غير متصل.';
   }
 
@@ -451,20 +480,23 @@
     const target = toDropoff ? [row.dropoff_lat, row.dropoff_lng] : [row.pickup_lat, row.pickup_lng];
     $('activeRide').classList.remove('hidden');
     $('rideStatus').textContent = stage.title;
-    $('rideRoute').textContent = `من ${shortAddress(row.pickup_address)} إلى ${shortAddress(row.dropoff_address)}`;
-    $('rideFare').textContent = `${formatIQD(row.estimated_fare_iqd)}، ${row.payment_method === 'wallet' ? 'محفظة (الخصم غير مفعّل بعد، راجع الإدارة)' : 'نقدي'}`;
-    $('stageBtn').textContent = stage.button;
-    $('navLink').textContent = toDropoff ? 'ملاحة للوجهة' : 'ملاحة للزبون';
+    $('ridePickup').textContent = shortAddress(row.pickup_address);
+    $('rideDropoff').textContent = shortAddress(row.dropoff_address);
+    const wallet = row.payment_method === 'wallet';
+    $('rideFare').innerHTML = `<span>${formatIQD(row.estimated_fare_iqd)}</span><i aria-hidden="true"></i><span>${wallet ? 'محفظة' : 'نقدي'}</span>`;
+    $('walletNote').classList.toggle('hidden', !wallet);
+    $('stageText').textContent = stage.button;
+    $('navText').textContent = toDropoff ? 'ملاحة للوجهة' : 'ملاحة للزبون';
     $('navLink').href = `https://www.google.com/maps/dir/?api=1&destination=${target[0]},${target[1]}&travelmode=driving`;
     if (targetMarker) targetMarker.setLatLng(target);
     else targetMarker = L.circleMarker(target, { radius: 10, color: '#fff', weight: 3, fillColor: '#00C875', fillOpacity: 1 }).addTo(map);
     if (!previous || previous.id !== row.id) {
       map.setView(target, 15);
-      $('customerName').textContent = '';
+      $('customerName').textContent = 'غير متوفر';
       $('contactRow').classList.add('hidden');
       const { data } = await db.from('profiles').select('full_name,phone').eq('id', row.customer_id).maybeSingle();
       if (!data) return;
-      $('customerName').textContent = 'الزبون: ' + data.full_name;
+      $('customerName').textContent = data.full_name || 'غير متوفر';
       const phone = M.normalizePhone(data.phone);
       if (!phone) return;
       $('callLink').href = 'tel:' + phone;
