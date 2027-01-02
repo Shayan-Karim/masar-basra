@@ -463,4 +463,74 @@
   $('stageBtn').onclick = async () => {
     if (!ride) return;
     const { next } = STAGES[ride.status];
-    if (next === 'completed' && !confirm('متأكد وصلتوا وتريد تنهي الرحلة؟
+    if (next === 'completed' && !confirm('متأكد وصلتوا وتريد تنهي الرحلة؟')) return;
+    $('stageBtn').disabled = true;
+    const change = { status: next };
+    if (next === 'completed') change.final_fare_iqd = ride.estimated_fare_iqd;
+    const { data, error } = await db.from('rides').update(change)
+      .eq('id', ride.id).eq('driver_id', user.id).eq('status', ride.status).select();
+    if (error || !data.length) toast('ما تحدثت الرحلة، تأكد من حالتها', 'error');
+    else if (next === 'completed') {
+      toast('عاشت إيدك، اكتملت الرحلة', 'success');
+      ride = null;
+      if (!driver.is_online) stopGps();
+    }
+    $('stageBtn').disabled = false;
+    await reload();
+  };
+
+  /* ---------- الأرباح والسجل ---------- */
+  async function loadEarnings() {
+    const all = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await db.from('rides').select('*').eq('driver_id', user.id)
+        .order('created_at', { ascending: false }).range(from, from + 999);
+      if (error) return toast('تعذر تحميل السجل', 'error');
+      all.push(...data);
+      if (data.length < 1000) break;
+    }
+    const done = all.filter((r) => r.status === 'completed');
+    const sum = (rows) => rows.reduce((t, r) => t + Number(r.final_fare_iqd ?? r.estimated_fare_iqd ?? 0), 0);
+    const today = new Date().toDateString();
+    $('todayTotal').textContent = formatIQD(sum(done.filter((r) => new Date(r.created_at).toDateString() === today)));
+    $('allTotal').textContent = formatIQD(sum(done));
+    $('history').innerHTML = all.slice(0, 30).map((r) =>
+      `<div class="card"><strong>${escapeHtml(r.dropoff_address)}</strong><p class="muted">${new Date(r.created_at).toLocaleString('ar-IQ')}</p><p>${formatIQD(r.final_fare_iqd ?? r.estimated_fare_iqd)} <span class="badge">${r.status === 'completed' ? 'مكتملة' : r.status === 'cancelled' ? 'ملغاة' : 'جارية'}</span></p></div>`
+    ).join('') || 'بعد ما عندك رحلات.';
+  }
+
+  document.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => {
+    setTabs('view', b.dataset.view);
+    $('workView').classList.toggle('hidden', b.dataset.view !== 'work');
+    $('earnView').classList.toggle('hidden', b.dataset.view !== 'earn');
+    if (b.dataset.view === 'earn') loadEarnings();
+  });
+
+  $('logoutBtn').onclick = async () => {
+    if (ride) return toast('أنهِ الرحلة قبل تسجيل الخروج', 'error');
+    if (driver.is_online && !(await setOnline(false))) return;
+    stopGps();
+    if (channel) db.removeChannel(channel);
+    await db.auth.signOut();
+    location.reload();
+  };
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !driver) return;
+    if (watchId !== null) keepAwake();
+    if (map) reload();
+  });
+
+  async function boot() {
+    try {
+      const { data, error } = await db.auth.getSession();
+      if (error) throw error;
+      if (data.session) await start(data.session.user);
+      else show('auth');
+    } catch (err) {
+      fail('تعذر فحص الجلسة، تأكد من الإنترنت');
+    }
+  }
+
+  boot();
+})();
