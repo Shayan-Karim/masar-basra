@@ -150,6 +150,125 @@
     });
   }
 
+  /* ---------- ضغط ورفع وعرض صورة الكابتن ---------- */
+  function setAvatarSrc(url) {
+    [
+      ['profSelfie', 'profSelfieFallback'],
+      ['topSelfie', 'topSelfieFallback']
+    ].forEach(([imgId, fbId]) => {
+      const img = $(imgId);
+      const fb = $(fbId);
+      if (!img) return;
+      if (!url) {
+        img.classList.add('hidden');
+        if (fb) fb.classList.remove('hidden');
+        return;
+      }
+      img.onload = () => {
+        img.classList.remove('hidden');
+        if (fb) fb.classList.add('hidden');
+      };
+      img.onerror = () => {
+        img.classList.add('hidden');
+        if (fb) fb.classList.remove('hidden');
+      };
+      img.src = url;
+    });
+  }
+
+  function compressImage(file, maxSize = 512, quality = 0.82) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        const side = Math.min(img.width, img.height);
+        const sx = (img.width - side) / 2;
+        const sy = (img.height - side) / 2;
+        const out = Math.min(maxSize, side);
+        const canvas = document.createElement('canvas');
+        canvas.width = out;
+        canvas.height = out;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, out, out);
+        canvas.toBlob((blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error('تعذر ضغط الصورة'));
+        }, 'image/jpeg', quality);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error('صيغة الصورة غير مدعومة'));
+      };
+      img.src = url;
+    });
+  }
+
+  async function uploadSelfieFile(file, opts = {}) {
+    if (!file || !user) return null;
+    let payload = file;
+    let contentType = 'image/jpeg';
+    try {
+      payload = await compressImage(file, 512, 0.82);
+    } catch (err) {
+      if (file.size > 5 * 1024 * 1024) {
+        toast('حجم الصورة كبير جداً، اختر صورة أصغر', 'error');
+        return null;
+      }
+      contentType = file.type || 'image/jpeg';
+    }
+
+    const path = `${user.id}/selfie.jpg`;
+    const up = await db.storage.from('driver-selfies').upload(path, payload, {
+      upsert: true,
+      contentType,
+      cacheControl: '3600'
+    });
+    if (up.error) {
+      toast('فشل رفع الصورة: ' + up.error.message, 'error');
+      return null;
+    }
+
+    const priv = await db.from('driver_private').upsert(
+      { user_id: user.id, selfie_path: path },
+      { onConflict: 'user_id' }
+    ).select().maybeSingle();
+
+    if (priv.error) {
+      toast('رُفعت الصورة لكن تعذر ربطها بالحساب: ' + priv.error.message, 'error');
+      return null;
+    }
+
+    driverPrivate = priv.data || { ...(driverPrivate || {}), selfie_path: path };
+    if (selfieUrlCache && selfieUrlCache.startsWith('blob:')) {
+      URL.revokeObjectURL(selfieUrlCache);
+    }
+    selfieUrlCache = URL.createObjectURL(payload);
+    setAvatarSrc(selfieUrlCache);
+    if (!opts.silentSuccess) toast('تم تحديث صورتك بنجاح', 'success');
+    return path;
+  }
+
+  async function loadDriverPrivate() {
+    if (!user || loadingPrivate) return;
+    loadingPrivate = true;
+    try {
+      const { data, error } = await db.from('driver_private').select('*').eq('user_id', user.id).maybeSingle();
+      if (error) return;
+      driverPrivate = data;
+      renderNationalId();
+      if (data && data.selfie_path && !selfieUrlCache) {
+        const signed = await db.storage.from('driver-selfies').createSignedUrl(data.selfie_path, 3600);
+        if (!signed.error && signed.data && signed.data.signedUrl) {
+          selfieUrlCache = signed.data.signedUrl;
+          setAvatarSrc(selfieUrlCache);
+        }
+      }
+    } finally {
+      loadingPrivate = false;
+    }
+  }
+
   /* ---------- ملف الكابتن، تقرير الأرباح، والإعدادات ---------- */
   function openProfile() {
     closeSettings();
@@ -197,6 +316,19 @@
   on('settingsClose', 'click', closeSettings);
   on('settingsOverlay', 'click', (e) => {
     if (e.target === $('settingsOverlay')) closeSettings();
+  });
+
+  on('profPhotoBtn', 'click', () => {
+    if ($('profPhotoInput')) $('profPhotoInput').click();
+  });
+
+  on('profPhotoInput', 'change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    if ($('profPhotoBtn')) $('profPhotoBtn').disabled = true;
+    await uploadSelfieFile(file);
+    if ($('profPhotoBtn')) $('profPhotoBtn').disabled = false;
   });
 
   on('nidToggle', 'click', () => {
@@ -327,9 +459,6 @@
     if (rawNid && !/^\d{8,16}$/.test(rawNid)) {
       return toast('رقم الهوية يجب أن يكون أرقاماً فقط (عادةً 12 رقماً)', 'error');
     }
-    if (selfieFile && selfieFile.size > 5 * 1024 * 1024) {
-      return toast('حجم الصورة كبير جداً (الحد الأقصى 5MB)', 'error');
-    }
 
     $('carBtn').disabled = true;
     const { data, error } = await db.from('drivers').insert(row).select().single();
@@ -339,25 +468,17 @@
     }
     driver = data;
 
-    // حفظ الهوية والسيلفي (لا يعطّل الدخول إذا لم تُنفّذ جداول التوثيق بعد)
-    if (rawNid || selfieFile) {
-      let selfiePath = null;
-      if (selfieFile) {
-        const ext = (selfieFile.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
-        const path = `${user.id}/selfie.${ext}`;
-        const up = await db.storage.from('driver-selfies').upload(path, selfieFile, {
-          upsert: true,
-          contentType: selfieFile.type || 'image/jpeg'
-        });
-        if (up.error) toast('تم حفظ السيارة لكن تعذر رفع الصورة: ' + up.error.message);
-        else selfiePath = path;
-      }
-      const priv = await db.from('driver_private').upsert({
-        user_id: user.id,
-        national_id: rawNid || null,
-        selfie_path: selfiePath
-      }).select().maybeSingle();
-      if (!priv.error && priv.data) driverPrivate = priv.data;
+    if (rawNid) {
+      const priv = await db.from('driver_private').upsert(
+        { user_id: user.id, national_id: rawNid },
+        { onConflict: 'user_id' }
+      ).select().maybeSingle();
+      if (priv.error) toast('تعذر حفظ رقم الهوية: ' + priv.error.message, 'error');
+      else if (priv.data) driverPrivate = priv.data;
+    }
+
+    if (selfieFile) {
+      await uploadSelfieFile(selfieFile, { silentSuccess: true });
     }
 
     $('carBtn').disabled = false;
@@ -400,38 +521,6 @@
       toggle.classList.toggle('hidden', !nid);
       toggle.setAttribute('aria-pressed', nidRevealed ? 'true' : 'false');
       toggle.setAttribute('aria-label', nidRevealed ? 'إخفاء رقم الهوية' : 'إظهار رقم الهوية');
-    }
-  }
-
-  async function loadDriverPrivate() {
-    if (!user || loadingPrivate) return;
-    loadingPrivate = true;
-    try {
-      const { data, error } = await db.from('driver_private').select('*').eq('user_id', user.id).maybeSingle();
-      if (error) return; // صامت حتى لا يزعج الكابتن إذا لم يُنفّذ SQL بعد
-      driverPrivate = data;
-      renderNationalId();
-      if (data && data.selfie_path && !selfieUrlCache) {
-        const signed = await db.storage.from('driver-selfies').createSignedUrl(data.selfie_path, 3600);
-        if (!signed.error && signed.data && signed.data.signedUrl) {
-          selfieUrlCache = signed.data.signedUrl;
-          const img = $('profSelfie');
-          const fallback = $('profSelfieFallback');
-          if (img) {
-            img.onload = () => {
-              img.classList.remove('hidden');
-              if (fallback) fallback.classList.add('hidden');
-            };
-            img.onerror = () => {
-              img.classList.add('hidden');
-              if (fallback) fallback.classList.remove('hidden');
-            };
-            img.src = selfieUrlCache;
-          }
-        }
-      }
-    } finally {
-      loadingPrivate = false;
     }
   }
 
