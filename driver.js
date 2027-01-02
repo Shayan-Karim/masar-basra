@@ -792,7 +792,7 @@
       $('docsStatus').classList.toggle('wait', !verified);
     }
 
-    const balance = Number(driver.wallet_balance ?? 0);
+    const balance = Number(profile?.wallet_balance_iqd ?? 0);
     if ($('walletBalance')) $('walletBalance').textContent = formatIQD(balance);
   }
 
@@ -1288,31 +1288,6 @@
       setTabs('period', reportPeriod);
       renderReport();
     };
-  });
-
-  on('exportBtn', 'click', () => {
-    const done = allRides.filter((r) => r.status === 'completed');
-    const data = buildPeriodData(done, reportPeriod);
-    const lines = [
-      ['الفترة', 'عدد الرحلات', 'الدقائق', 'الساعات', 'إجمالي الأرباح (د.ع)', 'نقدي (د.ع)', 'محفظة (د.ع)', 'صافي الربح (د.ع)'].join(','),
-      ...data.buckets.map((b) => [
-        `"${b.label.replace(/"/g, '""')}"`,
-        b.stats.trips,
-        Math.round(b.stats.minutes),
-        b.stats.hours.toFixed(2),
-        b.stats.total,
-        b.stats.cash,
-        b.stats.wallet,
-        b.stats.net
-      ].join(','))
-    ];
-    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `masar-earnings-${reportPeriod}-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
   async function loadEarnings() {
