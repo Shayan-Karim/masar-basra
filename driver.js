@@ -16,6 +16,7 @@
   let sending = false, loading = false, channel, reloadTimer;
 
   if (!db) {
+    show('auth');
     toast('أضف رابط ومفتاح Supabase في ملف config.js', 'error');
     $('authBtn').disabled = true;
     return;
@@ -27,7 +28,7 @@
   }
 
   function show(screen) {
-    ['auth', 'car', 'app'].forEach((s) => $(s + 'Screen').classList.toggle('hidden', s !== screen));
+    ['boot', 'auth', 'car', 'app'].forEach((s) => $(s + 'Screen').classList.toggle('hidden', s !== screen));
   }
 
   /* ---------- الدخول والتسجيل ---------- */
@@ -65,14 +66,15 @@
         .insert({ id: user.id, full_name: meta.full_name, phone: meta.phone, role: 'driver' })
         .select().single());
     }
-    if (error) return toast('تعذر تحميل الحساب: ' + error.message, 'error');
+    if (error) { show('auth'); return toast('تعذر تحميل الحساب: ' + error.message, 'error'); }
     profile = data;
     if (profile.is_active === false || profile.role !== 'driver') {
       await db.auth.signOut();
+      show('auth');
       return toast(profile.is_active === false ? 'حسابك موقوف، راجع الإدارة' : 'هذا الحساب ليس حساب كابتن', 'error');
     }
     const res = await db.from('drivers').select('*').eq('user_id', user.id).maybeSingle();
-    if (res.error) return toast('تعذر تحميل بيانات السيارة: ' + res.error.message, 'error');
+    if (res.error) { show('auth'); return toast('تعذر تحميل بيانات السيارة: ' + res.error.message, 'error'); }
     driver = res.data;
     if (driver) return openApp();
     show('car');
@@ -389,5 +391,10 @@
     if (map) reload();
   });
 
-  db.auth.getSession().then(({ data }) => { if (data.session) start(data.session.user); });
+  db.auth.getSession()
+    .then(({ data }) => {
+      if (data.session) return start(data.session.user);
+      show('auth');
+    })
+    .catch(() => show('auth'));
 })();
