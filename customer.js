@@ -306,11 +306,13 @@
   async function updateRide(row) {
     if (!ride || row.id !== ride.id || row.updated_at < ride.updated_at) return;
     ride = row;
-    if (row.status === 'completed') {
+        if (row.status === 'completed') {
       stopWatching();
+      document.dispatchEvent(new CustomEvent('masar:customer-ride', { detail: null }));
       $('finalFare').textContent = 'الأجرة: ' + formatIQD(row.final_fare_iqd ?? row.estimated_fare_iqd);
       return showPanel('rating');
     }
+
     if (row.status === 'cancelled') {
       toast(M.STATUS_AR.cancelled);
       return resetRide();
