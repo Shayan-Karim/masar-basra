@@ -10,7 +10,8 @@
   <link rel="icon" href="icon.svg">
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
   <link href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" rel="stylesheet">
-  <link href="styles.css?v=13" rel="stylesheet">
+  <link href="styles.css?v=18" rel="stylesheet">
+  <link href="quests.css?v=1" rel="stylesheet">
   <style>
     #map { height: 65vh; border-radius: 14px; }
     .wide { max-width: 960px; }
@@ -60,6 +61,7 @@
       <button type="button" class="tab" data-view="pricing">الأسعار</button>
       <button type="button" class="tab" data-view="sos">الطوارئ <span class="badge bad hidden" id="sosCount"></span></button>
       <button type="button" class="tab" data-view="test">اختبار</button>
+      <button type="button" class="tab" data-view="challenges">التحديات</button>
     </div>
     <section id="statsView" class="stats"></section>
     <section id="driversView" class="hidden"></section>
@@ -78,6 +80,7 @@
         <p class="muted" id="testStatus" aria-live="polite"></p>
       </div>
     </section>
+    <section id="challengesView" class="hidden"></section>
   </div>
 </main>
 
@@ -136,6 +139,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js?v=2"></script>
-<script src="admin.js?v=3"></script>
+<script src="quests-admin.js?v=1"></script>
+<script src="admin.js?v=4"></script>
 </body>
 </html>
