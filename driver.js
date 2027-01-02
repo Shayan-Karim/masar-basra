@@ -5,6 +5,10 @@
   const $ = (id) => document.getElementById(id);
   const on = (id, event, fn) => { const el = $(id); if (el) el.addEventListener(event, fn); };
 
+  // رقم واتساب الدعم بصيغة 9647XXXXXXXXX
+  const SUPPORT_WHATSAPP = '';
+  const SETTINGS_KEY = 'masar_captain_settings';
+
   const ACTIVE = ['accepted', 'arrived', 'in_progress'];
   const STAGES = {
     accepted: { title: 'روح على الزبون', next: 'arrived', button: 'وصلت' },
@@ -40,12 +44,43 @@
   let kycSelfiePreviewUrl = '', kycIdPreviewUrl = '';
   let renderedKey = '';
 
-  const prefs = {
-    sound: localStorage.getItem('masar_sound') !== '0',
-    wake: localStorage.getItem('masar_wake') !== '0'
-  };
-  if ($('soundToggle')) $('soundToggle').checked = prefs.sound;
-  if ($('wakeToggle')) $('wakeToggle').checked = prefs.wake;
+  const prefs = loadSettings();
+  let gpsCheckSeq = 0, wakeWarned = false;
+  renderSettings();
+  applyNightMode();
+
+  function loadSettings() {
+    const defaults = { sound: true, vibrate: true, wake: true, radiusKm: 5, nav: 'google', night: false };
+    try {
+      const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+      if (saved) return { ...defaults, ...saved };
+      // نقل الخيارات القديمة
+      if (localStorage.getItem('masar_sound') === '0') defaults.sound = false;
+      if (localStorage.getItem('masar_wake') === '0') defaults.wake = false;
+    } catch (err) {
+      console.warn('settings', err);
+    }
+    return defaults;
+  }
+
+  function saveSettings() {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(prefs));
+    } catch (err) {
+      toast('ما انحفظت الإعدادات على هذا الجهاز', 'error');
+    }
+  }
+
+  function renderSettings() {
+    [['soundToggle', 'sound'], ['vibrateToggle', 'vibrate'], ['wakeToggle', 'wake'], ['nightToggle', 'night']]
+      .forEach(([id, key]) => { if ($(id)) $(id).checked = prefs[key]; });
+    setTabs('radius', String(prefs.radiusKm));
+    setTabs('nav', prefs.nav);
+  }
+
+  function applyNightMode() {
+    document.body.classList.toggle('night-driving-mode', prefs.night);
+  }
 
   if (!db) {
     show('auth');
@@ -148,6 +183,27 @@
     const rounded = Math.round(meters / 10) * 10;
     const text = rounded < 1000 ? rounded + ' م' : (meters / 1000).toFixed(1) + ' كم';
     return 'يبعد عنك ' + text + (from.live ? '' : ' (حسب آخر موقع محفوظ)');
+  }
+
+  // بدون موقع معروف لا يمكن الفلترة، فتظهر كل الطلبات
+  function inRadius(from, r) {
+    if (!prefs.radiusKm || !from) return true;
+    const meters = distanceToPickup(from, r);
+    return meters !== null && meters <= prefs.radiusKm * 1000;
+  }
+
+  function navUrl(lat, lng) {
+    return prefs.nav === 'waze'
+      ? `https://waze.com/ul?ll=${lat},${lng}&navigate=yes`
+      : `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;
+  }
+
+  function updateNavLink() {
+    if (!ride || !$('navLink')) return;
+    const toDropoff = ride.status === 'in_progress';
+    const lat = toDropoff ? ride.dropoff_lat : ride.pickup_lat;
+    const lng = toDropoff ? ride.dropoff_lng : ride.pickup_lng;
+    $('navLink').href = navUrl(lat, lng);
   }
 
   function sortedRides(from) {
@@ -484,7 +540,9 @@
   function openSettings() {
     closeReport();
     closeProfile();
+    renderSettings();
     if ($('settingsOverlay')) $('settingsOverlay').classList.remove('hidden');
+    checkGps(false);
   }
 
   function closeSettings() {
@@ -498,9 +556,6 @@
   on('reportBack', 'click', closeReport);
   on('settingsBtn', 'click', openSettings);
   on('settingsClose', 'click', closeSettings);
-  on('settingsOverlay', 'click', (e) => {
-    if (e.target === $('settingsOverlay')) closeSettings();
-  });
 
   on('nidToggle', 'click', () => {
     nidRevealed = !nidRevealed;
@@ -511,36 +566,89 @@
     toast('السحب والشحن الإلكتروني غير مفعّل بعد، راجع الإدارة.');
   });
 
-  on('supportBtn', 'click', () => {
-    const raw = APP.supportPhone || APP.supportWhatsapp || '';
-    const phone = M.normalizePhone(raw);
-    if (!phone) return toast('أضف رقم الدعم (supportPhone) في ملف config.js');
-    window.open('https://wa.me/' + phone.slice(1) + '?text=' + encodeURIComponent('مرحباً، أحتاج مساعدة في حساب الكابتن - مسار'), '_blank', 'noopener');
-  });
+  function openSupport() {
+    const phone = M.normalizePhone(SUPPORT_WHATSAPP || APP.supportPhone || '');
+    if (!phone) return toast('رقم الدعم غير مضاف بعد (SUPPORT_WHATSAPP)');
+    const name = (profile && profile.full_name) || 'كابتن';
+    const code = (driver && driver.captain_code) || (user ? user.id.slice(0, 6).toUpperCase() : '');
+    const text = `مرحباً، أنا الكابتن ${name} (#${code})، أحتاج مساعدة في تطبيق مسار.`;
+    window.open('https://wa.me/' + phone.slice(1) + '?text=' + encodeURIComponent(text), '_blank', 'noopener');
+  }
+
+  /* ---------- فحص GPS ---------- */
+  function showGps(cls, label) {
+    const badge = $('gpsBadge');
+    if (!badge) return;
+    badge.className = 'badge ' + cls;
+    badge.textContent = label;
+  }
+
+  function checkGps(notify) {
+    const seq = ++gpsCheckSeq;
+    const failed = () => {
+      if (seq !== gpsCheckSeq) return;
+      showGps('bad', 'ضعيف');
+      if (notify) toast('تعذر الوصول للموقع، فعّل GPS واسمح للمتصفح', 'error');
+    };
+    if (!navigator.geolocation) return failed();
+    showGps('', 'جاري الفحص...');
+    navigator.geolocation.getCurrentPosition((p) => {
+      if (seq !== gpsCheckSeq) return;
+      const meters = Math.round(p.coords.accuracy);
+      if (meters <= 20) showGps('ok', 'ممتاز');
+      else if (meters <= 50) showGps('wait', 'جيد');
+      else showGps('bad', 'ضعيف');
+      if (notify) toast(`دقة الموقع: ${meters} متر`);
+    }, failed, { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 });
+  }
+
+  on('supportBtn', 'click', openSupport);
+  on('supportRow', 'click', openSupport);
+  on('gpsRow', 'click', () => checkGps(true));
+  on('termsRow', 'click', () => $('termsModal').classList.remove('hidden'));
+  on('termsClose', 'click', () => $('termsModal').classList.add('hidden'));
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if ($('camModal') && !$('camModal').classList.contains('hidden')) return stopCamera();
+    if ($('termsModal') && !$('termsModal').classList.contains('hidden')) return $('termsModal').classList.add('hidden');
     if ($('kycScreen') && !$('kycScreen').classList.contains('hidden')) return closeKycScreen();
     if ($('settingsOverlay') && !$('settingsOverlay').classList.contains('hidden')) return closeSettings();
     if ($('reportScreen') && !$('reportScreen').classList.contains('hidden')) return closeReport();
     if ($('profileScreen') && !$('profileScreen').classList.contains('hidden')) closeProfile();
   });
 
-  on('soundToggle', 'change', () => {
-    prefs.sound = $('soundToggle').checked;
-    localStorage.setItem('masar_sound', prefs.sound ? '1' : '0');
+  [['soundToggle', 'sound'], ['vibrateToggle', 'vibrate'], ['wakeToggle', 'wake'], ['nightToggle', 'night']]
+    .forEach(([id, key]) => on(id, 'change', () => {
+      prefs[key] = $(id).checked;
+      saveSettings();
+      if (key === 'night') applyNightMode();
+      if (key === 'wake') {
+        if (!prefs.wake && wakeLock) {
+          wakeLock.release().catch(() => {});
+          wakeLock = null;
+        } else if (watchId !== null) {
+          keepAwake();
+        }
+      }
+    }));
+
+  document.querySelectorAll('[data-radius]').forEach((b) => {
+    b.onclick = () => {
+      prefs.radiusKm = Number(b.dataset.radius);
+      saveSettings();
+      renderSettings();
+      if (driver) renderRequests();
+    };
   });
 
-  on('wakeToggle', 'change', () => {
-    prefs.wake = $('wakeToggle').checked;
-    localStorage.setItem('masar_wake', prefs.wake ? '1' : '0');
-    if (!prefs.wake && wakeLock) {
-      wakeLock.release().catch(() => {});
-      wakeLock = null;
-    } else if (prefs.wake && watchId !== null) {
-      keepAwake();
-    }
+  document.querySelectorAll('[data-nav]').forEach((b) => {
+    b.onclick = () => {
+      prefs.nav = b.dataset.nav;
+      saveSettings();
+      renderSettings();
+      updateNavLink();
+    };
   });
 
   /* ---------- الدخول والتسجيل ---------- */
@@ -818,9 +926,8 @@
 
   /* ---------- الصوت وGPS ---------- */
   function beep() {
-    if (!prefs.sound) return;
-    if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
-    if (!audio) return;
+    if (prefs.vibrate && navigator.vibrate) navigator.vibrate([200, 100, 200]);
+    if (!prefs.sound || !audio) return;
     [0, 0.3, 0.6].forEach((delay) => {
       const osc = audio.createOscillator();
       const gain = audio.createGain();
@@ -839,9 +946,19 @@
   });
 
   async function keepAwake() {
-    if (!prefs.wake) return;
+    if (!prefs.wake || document.hidden || (wakeLock && !wakeLock.released)) return;
+    if (!('wakeLock' in navigator)) {
+      if (!wakeWarned) toast('متصفحك لا يدعم إبقاء الشاشة مضاءة');
+      wakeWarned = true;
+      return;
+    }
     try {
-      if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock = await navigator.wakeLock.request('screen');
+      // ربما توقف العمل أو الخيار أثناء الانتظار
+      if (!prefs.wake || watchId === null) {
+        wakeLock.release().catch(() => {});
+        wakeLock = null;
+      }
     } catch (err) {
       toast('خلّي الشاشة مفتوحة يدوياً');
     }
@@ -948,8 +1065,10 @@
         if (res.error) toast('تعذر تحميل الطلبات: ' + res.error.message, 'error');
         else openRides = res.data.filter((r) => !rejected.has(r.id));
       }
-      if (openRides.some((r) => !seen.has(r.id))) beep();
-      openRides.forEach((r) => seen.add(r.id));
+      const here = captainLocation();
+      const nearby = openRides.filter((r) => inRadius(here, r));
+      if (nearby.some((r) => !seen.has(r.id))) beep();
+      nearby.forEach((r) => seen.add(r.id));
       renderRequests();
     } finally {
       loading = false;
@@ -970,18 +1089,21 @@
     const box = $('requests');
     const from = captainLocation();
     sortedFrom = from;
-    const list = sortedRides(from).slice(0, MAX_SHOWN);
+    const visible = sortedRides(from).filter((r) => inRadius(from, r));
+    const hiddenCount = openRides.length - visible.length;
+    const list = visible.slice(0, MAX_SHOWN);
     const order = list.map((r) => r.id).join();
     if (shownOrder && order !== shownOrder) orderChangedAt = Date.now();
     shownOrder = order;
 
     const counter = $('requestsCount');
     counter.classList.toggle('hidden', !list.length);
-    counter.textContent = openRides.length > list.length
-      ? `أقرب ${list.length} من ${openRides.length} طلب`
-      : `عدد الطلبات: ${list.length}`;
+    counter.textContent = (visible.length > list.length
+      ? `أقرب ${list.length} من ${visible.length} طلب`
+      : `عدد الطلبات: ${list.length}`) +
+      (hiddenCount ? ` (${hiddenCount} أبعد من ${prefs.radiusKm} كم مخفي)` : '');
 
-    const key = JSON.stringify([acceptingId, Boolean(ride), driver.is_online, isFullyVerified(), openRides.length,
+    const key = JSON.stringify([acceptingId, Boolean(ride), driver.is_online, isFullyVerified(), openRides.length, prefs.radiusKm, hiddenCount,
       list.map((r) => [r.id, distanceLabel(from, distanceToPickup(from, r))])]);
     if (key === renderedKey) return;
     renderedKey = key;
@@ -1031,7 +1153,8 @@
       box.appendChild(card);
     });
     if (!list.length && !ride) {
-      box.textContent = (driver.is_online && isFullyVerified()) ? 'ماكو طلبات هسه، ننتظر...' : 'أنت غير متصل.';
+      box.textContent = !(driver.is_online && isFullyVerified()) ? 'أنت غير متصل.'
+        : hiddenCount ? `ماكو طلبات ضمن ${prefs.radiusKm} كم، أكو ${hiddenCount} أبعد.` : 'ماكو طلبات هسه، ننتظر...';
     }
   }
 
@@ -1087,7 +1210,7 @@
     $('walletNote').classList.toggle('hidden', !isWallet);
     $('stageText').textContent = stage.button;
     $('navText').textContent = toDropoff ? 'ملاحة للوجهة' : 'ملاحة للزبون';
-    $('navLink').href = `https://www.google.com/maps/dir/?api=1&destination=${target[0]},${target[1]}&travelmode=driving`;
+    updateNavLink();
     if (targetMarker) targetMarker.setLatLng(target);
     else targetMarker = L.circleMarker(target, { radius: 10, color: '#fff', weight: 3, fillColor: '#00C875', fillOpacity: 1 }).addTo(map);
     if (!previous || previous.id !== row.id) {
@@ -1349,6 +1472,7 @@
 
   async function doLogout() {
     if (ride) return toast('أنهِ الرحلة قبل تسجيل الخروج', 'error');
+    if (!confirm('متأكد تريد تسجيل الخروج؟')) return;
     if (driver && driver.is_online && !(await setOnline(false))) return;
     closeKycScreen();
     closeReport();
