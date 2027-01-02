@@ -25,6 +25,19 @@
     return;
   }
 
+  /* ---------- اختصار العنوان (للعرض فقط) ---------- */
+  function shortAddress(address) {
+    const original = String(address ?? '').trim();
+    const parts = original.split(/[،,]/)
+      .map((part) => part.replace(/\s+/g, ' ').trim())
+      .filter((part) => part &&
+        !/^(العراق|جمهورية العراق|iraq)$/i.test(part) &&
+        !/^[\d\s.\-]+$/.test(M.toEnglishDigits(part)) &&
+        !/^(محافظة|قضاء|ناحية)(\s|$)/.test(part));
+    const useful = [...new Set(parts)].slice(0, 3);
+    return useful.length ? useful.join('، ') : original;
+  }
+
   /* ---------- المسافات ---------- */
   // المسافة على خط مستقيم بالأمتار (Haversine)
   function haversine(lat1, lng1, lat2, lng2) {
@@ -359,8 +372,8 @@
         </div>
         <div class="req-body">
           <ul class="req-stops">
-            <li class="req-from"><small>نقطة الانطلاق</small><strong>${escapeHtml(r.pickup_address)}</strong></li>
-            <li class="req-to">${ICONS.flag}<small>الوجهة</small><strong>${escapeHtml(r.dropoff_address)}</strong></li>
+            <li class="req-from"><small>نقطة الانطلاق</small><strong>${escapeHtml(shortAddress(r.pickup_address))}</strong></li>
+            <li class="req-to">${ICONS.flag}<small>الوجهة</small><strong>${escapeHtml(shortAddress(r.dropoff_address))}</strong></li>
           </ul>
           <div class="req-chips">
             <span class="req-chip">${ICONS.gauge}${Number(r.distance_km)} كم</span>
@@ -438,7 +451,7 @@
     const target = toDropoff ? [row.dropoff_lat, row.dropoff_lng] : [row.pickup_lat, row.pickup_lng];
     $('activeRide').classList.remove('hidden');
     $('rideStatus').textContent = stage.title;
-    $('rideRoute').textContent = `من ${row.pickup_address} إلى ${row.dropoff_address}`;
+    $('rideRoute').textContent = `من ${shortAddress(row.pickup_address)} إلى ${shortAddress(row.dropoff_address)}`;
     $('rideFare').textContent = `${formatIQD(row.estimated_fare_iqd)}، ${row.payment_method === 'wallet' ? 'محفظة (الخصم غير مفعّل بعد، راجع الإدارة)' : 'نقدي'}`;
     $('stageBtn').textContent = stage.button;
     $('navLink').textContent = toDropoff ? 'ملاحة للوجهة' : 'ملاحة للزبون';
@@ -495,7 +508,7 @@
     $('todayTotal').textContent = formatIQD(sum(done.filter((r) => new Date(r.created_at).toDateString() === today)));
     $('allTotal').textContent = formatIQD(sum(done));
     $('history').innerHTML = all.slice(0, 30).map((r) =>
-      `<div class="card"><strong>${escapeHtml(r.dropoff_address)}</strong><p class="muted">${new Date(r.created_at).toLocaleString('ar-IQ')}</p><p>${formatIQD(r.final_fare_iqd ?? r.estimated_fare_iqd)} <span class="badge">${r.status === 'completed' ? 'مكتملة' : r.status === 'cancelled' ? 'ملغاة' : 'جارية'}</span></p></div>`
+      `<div class="card"><strong>${escapeHtml(shortAddress(r.dropoff_address))}</strong><p class="muted">${new Date(r.created_at).toLocaleString('ar-IQ')}</p><p>${formatIQD(r.final_fare_iqd ?? r.estimated_fare_iqd)} <span class="badge">${r.status === 'completed' ? 'مكتملة' : r.status === 'cancelled' ? 'ملغاة' : 'جارية'}</span></p></div>`
     ).join('') || 'بعد ما عندك رحلات.';
   }
 
