@@ -8,7 +8,6 @@
   <link rel="manifest" href="manifest-driver.json?v=2">
   <link rel="icon" href="icon.svg">
   <style>
-    /* داخل الصفحة حتى تشتغل من أول لحظة قبل تحميل styles.css */
     .hidden { display: none !important; }
     #bootScreen { position: fixed; inset: 0; z-index: 1500; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; background: #0F172A; color: #fff; }
     .boot-spinner { width: 46px; height: 46px; border-radius: 50%; border: 5px solid rgba(255,255,255,.18); border-top-color: #00C875; animation: boot-spin .8s linear infinite; }
@@ -17,7 +16,7 @@
   </style>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
   <link href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" rel="stylesheet">
-  <link href="styles.css?v=12" rel="stylesheet">
+  <link href="styles.css?v=13" rel="stylesheet">
 </head>
 <body>
 
@@ -28,7 +27,6 @@
   <button type="button" class="btn btn-primary hidden" id="bootRetry" onclick="location.reload()">حاول مرة ثانية</button>
 </div>
 <script>
-  // إذا تأخر التحميل أو فشل ملف خارجي، لا يبقى السائق عالقاً
   setTimeout(function () {
     var retry = document.getElementById('bootRetry');
     if (!retry || !document.getElementById('bootScreen')) return;
@@ -59,10 +57,8 @@
     <label class="field">اللون<input class="input" id="carColor" required></label>
     <label class="field">رقم اللوحة<input class="input" id="carPlate" required></label>
     <label class="field">الفئة<select class="input" id="carTier" required></select></label>
-    <label class="field">رقم الهوية الوطنية<input class="input" id="carNationalId" inputmode="numeric" maxlength="16" autocomplete="off"></label>
-    <label class="field">صورة سيلفي للكابتن<input class="input" id="carSelfie" type="file" accept="image/*"></label>
-    <p class="muted">تقدر تتخطى الصورة إذا تعذر رفعها. الهوية والصورة تظهر لك وللإدارة فقط.</p>
-    <button class="btn btn-primary btn-block" id="carBtn">أرسل للتوثيق</button>
+    <p class="muted">في الخطوة القادمة سيُطلب منك التقاط صورة شخصية مباشرة وتصوير البطاقة الوطنية لتوثيق الحساب.</p>
+    <button class="btn btn-primary btn-block" id="carBtn">حفظ والانتقال للتوثيق</button>
   </form>
 </section>
 
@@ -89,6 +85,12 @@
   </header>
   <div id="map" class="map"></div>
   <section class="sheet">
+    <div id="mainKycBanner" class="kyc-banner hidden">
+      <strong id="mainKycTitle">التوثيق الإجباري مطلوب</strong>
+      <p id="mainKycDesc"></p>
+      <button type="button" class="btn btn-primary btn-block hidden" id="mainKycBtn">ابدأ التوثيق بالكاميرا الآن</button>
+    </div>
+
     <button type="button" class="btn btn-primary btn-block" id="onlineBtn" disabled>ابدأ استقبال الطلبات</button>
     <p class="muted" id="onlineHint"></p>
     <div class="tabs">
@@ -159,6 +161,12 @@
     <button type="button" class="page-btn" id="profileClose" aria-label="إغلاق">×</button>
   </header>
   <div class="page-body">
+    <div id="profKycBanner" class="kyc-banner hidden">
+      <strong id="profKycTitle"></strong>
+      <p id="profKycDesc"></p>
+      <button type="button" class="btn btn-primary btn-block hidden" id="profKycBtn">إكمال التوثيق بالكاميرا</button>
+    </div>
+
     <div class="card id-card">
       <div class="id-info">
         <h3 id="profName"></h3>
@@ -179,10 +187,6 @@
         <svg id="profSelfieFallback" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="20" fill="#BCC3CF"/><circle cx="20" cy="15" r="7" fill="#fff"/><path d="M7 35c2-8 7-11 13-11s11 3 13 11a20 20 0 0 1-26 0z" fill="#fff"/></svg>
         <i class="photo-dot" id="profDot" aria-hidden="true"></i>
         <span class="photo-check hidden" id="profCheck" title="موثّق">✓</span>
-        <button type="button" class="photo-edit" id="profPhotoBtn" aria-label="تحديث الصورة الشخصية" title="تحديث الصورة">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-        </button>
-        <input type="file" id="profPhotoInput" accept="image/*" class="hidden">
       </div>
     </div>
 
@@ -211,6 +215,69 @@
       <button type="button" class="btn btn-danger btn-block" id="logoutBtn">تسجيل الخروج</button>
     </div>
   </div>
+</div>
+
+<!-- شاشة التوثيق الإجباري بالكاميرا المباشرة -->
+<div class="page hidden" id="kycScreen" role="dialog" aria-modal="true" aria-label="توثيق الهوية والصورة الشخصية">
+  <header class="page-head">
+    <h2>توثيق الهوية والصورة</h2>
+    <button type="button" class="page-btn" id="kycClose" aria-label="إغلاق">×</button>
+  </header>
+  <div class="page-body">
+    <div class="kyc-banner">
+      <strong>توثيق إجباري لمنع التلاعب</strong>
+      <p>يُشترط التقاط صورة شخصية مباشرة وصورة للبطاقة الوطنية بالكاميرا فقط (لا يُسمح بالرفع من الاستوديو). بعد الموافقة تُقفل الصورة ولا يمكن تغييرها إلا عبر الإدارة.</p>
+    </div>
+
+    <form id="kycForm">
+      <div class="card kyc-step-card">
+        <div class="kyc-step-head"><h3>1. رقم البطاقة الوطنية (12 رقماً)</h3></div>
+        <input class="input ltr" id="kycNationalId" inputmode="numeric" maxlength="12" placeholder="199012345678" autocomplete="off" required>
+      </div>
+
+      <div class="card kyc-step-card">
+        <div class="kyc-step-head">
+          <h3>2. صورة شخصية مباشرة (سيلفي)</h3>
+          <span class="badge wait" id="kycSelfieBadge">مطلوب</span>
+        </div>
+        <div class="kyc-preview-box selfie">
+          <img id="kycSelfiePreview" class="hidden" alt="معاينة السيلفي">
+          <span id="kycSelfiePlaceholder">وجّه وجهك بإضاءة واضحة بدون نظارة شمسية</span>
+        </div>
+        <button type="button" class="btn btn-block" id="captureSelfieBtn">افتح الكاميرا الأمامية للتصوير</button>
+      </div>
+
+      <div class="card kyc-step-card">
+        <div class="kyc-step-head">
+          <h3>3. تصوير البطاقة الوطنية مباشرة</h3>
+          <span class="badge wait" id="kycIdBadge">مطلوب</span>
+        </div>
+        <div class="kyc-preview-box">
+          <img id="kycIdPreview" class="hidden" alt="معاينة البطاقة الوطنية">
+          <span id="kycIdPlaceholder">صوّر الوجه الأمامي للبطاقة الوطنية بوضوح ليظهر وجهك ورقم البطاقة</span>
+        </div>
+        <button type="button" class="btn btn-block" id="captureIdBtn">افتح الكاميرا الخلفية للبطاقة</button>
+      </div>
+
+      <button type="submit" class="btn btn-primary btn-block" id="kycSubmitBtn">إرسال للمطابقة والتوثيق</button>
+    </form>
+  </div>
+</div>
+
+<!-- نافذة الكاميرا الحية (WebRTC) -->
+<div class="cam-modal hidden" id="camModal" role="dialog" aria-modal="true" aria-label="الكاميرا المباشرة">
+  <header class="cam-head">
+    <strong id="camTitle">التقط صورة مباشرة</strong>
+    <button type="button" class="page-btn" id="camCancel" aria-label="إغلاق الكاميرا">×</button>
+  </header>
+  <div class="cam-stage">
+    <video id="camVideo" autoplay playsinline muted></video>
+    <div id="camGuide" class="cam-guide oval"></div>
+    <p class="cam-tip" id="camTip">ضع وجهك داخل الإطار واضغط زر الالتقاط</p>
+  </div>
+  <footer class="cam-foot">
+    <button type="button" class="cam-shutter" id="camSnap" aria-label="التقاط الصورة"></button>
+  </footer>
 </div>
 
 <div class="page hidden" id="reportScreen" role="dialog" aria-modal="true" aria-label="تقرير الأرباح">
@@ -263,6 +330,6 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js?v=2"></script>
-<script src="driver.js?v=13"></script>
+<script src="driver.js?v=14"></script>
 </body>
 </html>
